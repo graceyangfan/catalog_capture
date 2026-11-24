@@ -61,6 +61,24 @@ CAPTURE_FEATURES=venue-binance,venue-predict make build-release-capture
 
 ## Focused reference profiles
 
+Binance USD-M Futures trade capture uses the raw `<symbol>@trade` stream by
+default, preserving each venue trade ID in a Native `TradeTick`. COIN-M retains
+`<symbol>@aggTrade`; Spot SBE already records raw trades. Select the USD-M source
+in its venue configuration:
+
+```toml
+[[venues]]
+id = "binance_futures_main"
+kind = "binance_futures"
+product_type = "usd_m"
+use_usdm_raw_trades = true # Default: @trade. Set false for @aggTrade.
+```
+
+`use_usdm_raw_trades = true` is supported only for USD-M Futures.
+Use a new catalog root
+when upgrading a USD-M recording from aggregate trades so the two source
+granularities and ID namespaces do not mix.
+
 | Intent | Config |
 |--------|--------|
 | Bullet BTC hourly settled funding plus separate five-second estimates (`venue-bullet`) | [`capture.bullet-btc-funding.toml`](capture.bullet-btc-funding.toml) |

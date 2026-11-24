@@ -42,6 +42,10 @@ pub struct VenueConfig {
     pub deployment: String,
     #[serde(default = "default_binance_product_type")]
     pub product_type: String,
+    /// Binance USD-M: raw trades when true, aggregate trades when false.
+    /// Omitted defaults to raw for USD-M and aggregate for other products.
+    #[serde(default)]
+    pub use_usdm_raw_trades: Option<bool>,
     /// Deribit / Bybit: product types to load (e.g. `future`, `option`, `linear`).
     #[serde(default)]
     pub product_types: Vec<String>,
@@ -62,6 +66,7 @@ pub enum VenueRuntimeConfig {
         id: String,
         environment: BinanceEnvironment,
         product_type: BinanceProductType,
+        use_usdm_raw_trades: bool,
     },
     #[cfg(feature = "venue-binance")]
     /// Binance Spot public market data via authenticated SBE streams.
@@ -172,14 +177,27 @@ pub(crate) fn default_binance_product_type() -> String {
 }
 
 pub(crate) fn parse_venue(venue: VenueConfig) -> Result<VenueRuntimeConfig> {
+    anyhow::ensure!(
+        venue.use_usdm_raw_trades.is_none() || venue.kind.eq_ignore_ascii_case("binance_futures"),
+        "use_usdm_raw_trades is supported only for binance_futures"
+    );
     match venue.kind.to_ascii_lowercase().as_str() {
         "binance_futures" => {
             #[cfg(feature = "venue-binance")]
             {
+                let product_type = parse_binance_product_type(&venue.product_type)?;
+                let use_usdm_raw_trades = venue
+                    .use_usdm_raw_trades
+                    .unwrap_or(product_type == BinanceProductType::UsdM);
+                anyhow::ensure!(
+                    !use_usdm_raw_trades || product_type == BinanceProductType::UsdM,
+                    "use_usdm_raw_trades=true supports USD-M Futures only"
+                );
                 Ok(VenueRuntimeConfig::BinanceFutures {
                     id: venue.id,
                     environment: parse_binance_environment(&venue.environment)?,
-                    product_type: parse_binance_product_type(&venue.product_type)?,
+                    product_type,
+                    use_usdm_raw_trades,
                 })
             }
             #[cfg(not(feature = "venue-binance"))]

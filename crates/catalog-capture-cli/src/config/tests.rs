@@ -64,6 +64,7 @@ fn validate_runtime_accepts_market_scoped_predict_orderbook_snapshot() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -93,6 +94,7 @@ fn validate_runtime_rejects_noncanonical_predict_orderbook_identifier() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -127,6 +129,7 @@ fn validate_runtime_accepts_predict_crypto_up_down_without_market_id() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -304,6 +307,47 @@ fn okx_default_instrument_types_is_swap_only() {
     assert_eq!(types, vec![OKXInstrumentType::Swap]);
 }
 
+#[cfg(feature = "venue-binance")]
+#[test]
+fn binance_trade_source_toml_defaults_and_overrides() {
+    for (product, setting, expected) in [
+        ("usd_m", "", true),
+        ("usd_m", "use_usdm_raw_trades = true", true),
+        ("usd_m", "use_usdm_raw_trades = false", false),
+        ("coin_m", "", false),
+        ("coin_m", "use_usdm_raw_trades = false", false),
+    ] {
+        let venue: VenueConfig = toml::from_str(&format!(
+            "id = 'binance'\nkind = 'binance_futures'\nproduct_type = '{product}'\n{setting}"
+        ))
+        .unwrap();
+        let VenueRuntimeConfig::BinanceFutures {
+            use_usdm_raw_trades,
+            ..
+        } = parse_venue(venue).unwrap()
+        else {
+            panic!("expected Binance Futures config");
+        };
+        assert_eq!(use_usdm_raw_trades, expected, "{product}: {setting}");
+    }
+}
+
+#[cfg(feature = "venue-binance")]
+#[test]
+fn binance_trade_source_rejects_unsupported_products_and_venues() {
+    for (kind, product, expected_error) in [
+        ("binance_futures", "coin_m", "USD-M Futures only"),
+        ("binance_spot", "spot", "only for binance_futures"),
+    ] {
+        let venue: VenueConfig = toml::from_str(&format!(
+            "id = 'binance'\nkind = '{kind}'\nproduct_type = '{product}'\nuse_usdm_raw_trades = true"
+        ))
+        .unwrap();
+        let error = parse_venue(venue).unwrap_err();
+        assert!(error.to_string().contains(expected_error), "{error}");
+    }
+}
+
 #[cfg(feature = "venue-okx")]
 #[test]
 fn okx_option_without_families_is_rejected() {
@@ -313,6 +357,7 @@ fn okx_option_without_families_is_rejected() {
         environment: "live".to_string(),
         deployment: "lighter".to_string(),
         product_type: default_binance_product_type(),
+        use_usdm_raw_trades: None,
         product_types: Vec::new(),
         instrument_types: vec!["option".to_string()],
         instrument_families: Vec::new(),
@@ -334,6 +379,7 @@ fn okx_option_with_families_is_accepted() {
         environment: "live".to_string(),
         deployment: "lighter".to_string(),
         product_type: default_binance_product_type(),
+        use_usdm_raw_trades: None,
         product_types: Vec::new(),
         instrument_types: vec!["swap".to_string(), "option".to_string()],
         instrument_families: vec!["BTC-USD".to_string()],
@@ -361,6 +407,7 @@ fn validate_runtime_rejects_deribit_dvol_without_index_name() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -394,6 +441,7 @@ fn validate_runtime_accepts_deribit_dvol_with_index_name() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -426,6 +474,7 @@ fn validate_runtime_accepts_binance_perp_trades_profile() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: "usd_m".to_string(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -469,6 +518,7 @@ fn validate_runtime_accepts_binance_spot_sbe_l2_and_trades_profile() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -504,6 +554,7 @@ fn resolve_config_accepts_spot_and_futures_binance_clients_together() {
                 environment: "live".to_string(),
                 deployment: "lighter".to_string(),
                 product_type: default_binance_product_type(),
+                use_usdm_raw_trades: None,
                 product_types: Vec::new(),
                 instrument_types: Vec::new(),
                 instrument_families: Vec::new(),
@@ -514,6 +565,7 @@ fn resolve_config_accepts_spot_and_futures_binance_clients_together() {
                 environment: "live".to_string(),
                 deployment: "lighter".to_string(),
                 product_type: "usd_m".to_string(),
+                use_usdm_raw_trades: None,
                 product_types: Vec::new(),
                 instrument_types: Vec::new(),
                 instrument_families: Vec::new(),
@@ -550,6 +602,7 @@ fn validate_runtime_accepts_binance_liquidation_custom_data() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: "usd_m".to_string(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -579,6 +632,7 @@ fn validate_runtime_accepts_binance_liquidation_all_market_custom_data() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: "usd_m".to_string(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -608,6 +662,7 @@ fn validate_runtime_rejects_binance_liquidation_identifier_without_metadata() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: "usd_m".to_string(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -647,6 +702,7 @@ fn validate_runtime_accepts_binance_ticker_custom_data() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: "usd_m".to_string(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -680,6 +736,7 @@ fn validate_runtime_rejects_request_type_in_subscribe_custom_data() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -723,6 +780,7 @@ fn resolve_config_rejects_subscribe_type_in_custom_data_requests() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -756,6 +814,7 @@ fn validate_runtime_rejects_binance_open_interest_without_request_path() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: "usd_m".to_string(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -796,6 +855,7 @@ fn parse_hyperliquid_venue_is_supported() {
         environment: "testnet".to_string(),
         deployment: "lighter".to_string(),
         product_type: default_binance_product_type(),
+        use_usdm_raw_trades: None,
         product_types: Vec::new(),
         instrument_types: Vec::new(),
         instrument_families: Vec::new(),
@@ -823,6 +883,7 @@ fn parse_lighter_venue_is_supported() {
         environment: "mainnet".to_string(),
         deployment: "robinhood".to_string(),
         product_type: default_binance_product_type(),
+        use_usdm_raw_trades: None,
         product_types: Vec::new(),
         instrument_types: Vec::new(),
         instrument_families: Vec::new(),
@@ -875,6 +936,7 @@ fn validate_runtime_accepts_hyperliquid_open_interest() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -904,6 +966,7 @@ fn validate_runtime_rejects_unknown_custom_type() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -937,6 +1000,7 @@ fn validate_runtime_rejects_deribit_dvol_without_deribit_venue() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -973,6 +1037,7 @@ fn validate_runtime_rejects_hyperliquid_identifier_mismatch() {
             environment: "testnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -1024,6 +1089,7 @@ fn resolve_config_accepts_option_universe_without_explicit_capture_entries() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["future".to_string(), "option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -1067,6 +1133,7 @@ fn resolve_config_rejects_unknown_option_universe_family() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["future".to_string(), "option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -1115,6 +1182,7 @@ fn validate_runtime_rejects_option_universe_missing_future_product_type_for_perp
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -1162,6 +1230,7 @@ fn validate_runtime_rejects_option_universe_unknown_venue_id() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["future".to_string(), "option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -1210,6 +1279,7 @@ fn validate_runtime_accepts_bybit_option_universe() {
             environment: "mainnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["linear".to_string(), "option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -1255,6 +1325,7 @@ fn validate_runtime_accepts_signal_only_capture_seconds() {
             environment: "mainnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["future".to_string(), "option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -1300,6 +1371,7 @@ fn validate_runtime_rejects_bybit_option_universe_without_settlement_currency() 
             environment: "mainnet".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: vec!["linear".to_string(), "option".to_string()],
             instrument_types: Vec::new(),
             instrument_families: Vec::new(),
@@ -1349,6 +1421,7 @@ fn validate_runtime_accepts_okx_option_universe() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: vec!["swap".to_string(), "option".to_string()],
             instrument_families: vec!["BTC-USD".to_string()],
@@ -1394,6 +1467,7 @@ fn validate_runtime_rejects_okx_option_universe_without_settlement_currency() {
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: vec!["swap".to_string(), "option".to_string()],
             instrument_families: vec!["BTC-USD".to_string()],
@@ -1441,6 +1515,7 @@ fn validate_runtime_rejects_okx_option_universe_without_matching_instrument_fami
             environment: "live".to_string(),
             deployment: "lighter".to_string(),
             product_type: default_binance_product_type(),
+            use_usdm_raw_trades: None,
             product_types: Vec::new(),
             instrument_types: vec!["swap".to_string(), "option".to_string()],
             instrument_families: vec!["ETH-USD".to_string()],

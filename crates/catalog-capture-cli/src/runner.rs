@@ -249,11 +249,12 @@ pub async fn run_capture_with_plan_and_reports(
                 id,
                 environment,
                 product_type,
+                use_usdm_raw_trades,
             } => {
                 let creds = binance_credentials(id);
                 let load_ids = binance_instrument_id_strings(&plan, *product_type);
                 log::info!(
-                    "Configuring venue {} ({product_type:?}, {environment:?}, credentials={}, load_ids={})",
+                    "Configuring venue {} ({product_type:?}, {environment:?}, raw_trades={use_usdm_raw_trades}, credentials={}, load_ids={})",
                     id,
                     if api_key_secret_present(&creds) {
                         "from_env"
@@ -281,6 +282,7 @@ pub async fn run_capture_with_plan_and_reports(
                     Box::new(BinanceDataClientConfig {
                         product_type: *product_type,
                         environment: *environment,
+                        use_usdm_raw_trades: *use_usdm_raw_trades,
                         api_key: creds.api_key.map(SecretString::from),
                         api_secret: creds.api_secret.map(SecretString::from),
                         instrument_provider,
@@ -1996,6 +1998,7 @@ mod tests {
                     id: "binance_usdm".to_string(),
                     environment: BinanceEnvironment::Live,
                     product_type: BinanceProductType::UsdM,
+                    use_usdm_raw_trades: true,
                 },
             ],
         };
