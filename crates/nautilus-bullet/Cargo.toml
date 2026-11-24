@@ -10,7 +10,7 @@ description = "NautilusTrader adapter for Bullet public market data"
 [dependencies]
 ahash.workspace = true
 anyhow.workspace = true
-arrow = "59.3.0"
+arrow.workspace = true
 async-trait.workspace = true
 bon.workspace = true
 log.workspace = true

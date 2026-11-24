@@ -838,7 +838,9 @@ mod tests {
                 match family {
                     Hip4RollingFamily::Quotes => {
                         let ticks = catalog
-                            .quote_ticks(Some(vec![id.to_string()]), None, None)
+                            .quotes()
+                            .identifiers(vec![id.to_string()])
+                            .execute()
                             .unwrap();
                         assert_eq!(ticks.len(), 1);
                         assert_eq!(ticks[0].bid_price.to_string(), "0.40000");
@@ -846,7 +848,9 @@ mod tests {
                     }
                     Hip4RollingFamily::Trades => assert_eq!(
                         catalog
-                            .trade_ticks(Some(vec![id.to_string()]), None, None)
+                            .trades()
+                            .identifiers(vec![id.to_string()])
+                            .execute()
                             .unwrap()
                             .len(),
                         1
@@ -1066,7 +1070,7 @@ mod tests {
                     && i.info().unwrap().contains_key("hip4_raw"))
         );
         assert_eq!(
-            catalog.trade_ticks(None, None, None).unwrap().len(),
+            catalog.trades().execute().unwrap().len(),
             4,
             "late old-side trades are rejected"
         );
@@ -1076,7 +1080,9 @@ mod tests {
             .chain(new_ids.iter().map(|id| (id, 1)))
         {
             let ticks = catalog
-                .quote_ticks(Some(vec![id.to_string()]), None, None)
+                .quotes()
+                .identifiers(vec![id.to_string()])
+                .execute()
                 .unwrap();
             assert_eq!(ticks.len(), count, "recorded quotes for {id}");
         }

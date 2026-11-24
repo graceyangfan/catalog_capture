@@ -410,7 +410,9 @@ mod tests {
         sink.seal_all().unwrap();
         let mut catalog = ParquetDataCatalog::new(&dir, None, None, None, None);
         let rows = catalog
-            .quote_ticks(Some(vec![id.to_string()]), None, None)
+            .quotes()
+            .identifiers(vec![id.to_string()])
+            .execute()
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].ts_init.as_u64(), 1001);
@@ -447,7 +449,9 @@ mod tests {
 
         let mut catalog = ParquetDataCatalog::new(&dir, None, None, None, None);
         let rows = catalog
-            .quote_ticks(Some(vec![instrument_id.to_string()]), None, None)
+            .quotes()
+            .identifiers(vec![instrument_id.to_string()])
+            .execute()
             .expect("sealed quotes should be readable");
         assert_eq!(
             rows,

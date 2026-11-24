@@ -306,20 +306,22 @@ async fn expired_market_seals_without_settlement_successor_records_and_stale_res
         );
         assert!(
             !catalog
-                .trade_ticks(Some(vec![expected.clone()]), None, None)
+                .trades()
+                .identifiers(vec![expected.clone()])
+                .execute()
                 .unwrap()
                 .is_empty()
         );
         assert!(
             !catalog
-                .order_book_deltas(Some(vec![expected]), None, None)
+                .order_book_deltas()
+                .identifiers(vec![expected])
+                .execute()
                 .unwrap()
                 .is_empty()
         );
     }
-    let prices = catalog
-        .query::<IndexPriceUpdate>(None, None, None, None, None, true)
-        .unwrap();
+    let prices = catalog.query::<IndexPriceUpdate>().execute().unwrap();
     assert!(prices.iter().all(|p| p.value.precision == 16));
     assert!(prices.iter().any(
         |p| p.instrument_id.to_string() == format!("{NEW}-BINARY.LIGHTER")

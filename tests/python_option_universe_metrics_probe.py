@@ -115,8 +115,8 @@ def numeric(value: Any) -> float | None:
 
 def latest_quote_mid(quotes: list) -> tuple[float | None, float | None]:
     for quote in reversed(quotes):
-        bid = numeric(getattr(quote, "bid_price", None))
-        ask = numeric(getattr(quote, "ask_price", None))
+        bid = numeric(quote.bid_price)
+        ask = numeric(quote.ask_price)
         if bid is None or ask is None:
             continue
         return (bid + ask) / 2.0, ask - bid
@@ -137,12 +137,12 @@ def latest_option_snapshot(
     greeks = catalog.query_option_greeks([instrument_id])
     if not greeks:
         raise RuntimeError(f"missing option greeks for {instrument_id}")
-    quotes = catalog.query_quote_ticks([instrument_id])
+    quotes = catalog.query_quotes([instrument_id])
 
     latest_greeks = greeks[-1]
     expiry, strike, option_type = parse_option_id(instrument_id)
-    mark_iv = numeric(getattr(latest_greeks, "mark_iv", None))
-    delta = numeric(getattr(latest_greeks, "delta", None))
+    mark_iv = numeric(latest_greeks.mark_iv)
+    delta = numeric(latest_greeks.delta)
     if mark_iv is None or delta is None:
         raise RuntimeError(f"missing mark_iv or delta for {instrument_id}")
 
@@ -155,9 +155,9 @@ def latest_option_snapshot(
         mark_iv_raw=mark_iv,
         mark_iv_decimal=normalize_mark_iv(mark_iv),
         delta=delta,
-        gamma=numeric(getattr(latest_greeks, "gamma", None)),
-        vega=numeric(getattr(latest_greeks, "vega", None)),
-        theta=numeric(getattr(latest_greeks, "theta", None)),
+        gamma=numeric(latest_greeks.gamma),
+        vega=numeric(latest_greeks.vega),
+        theta=numeric(latest_greeks.theta),
         quote_mid=quote_mid,
         quote_spread=quote_spread,
         greeks_rows=len(greeks),
@@ -192,7 +192,7 @@ def compute_metrics(
         raise ValueError("at least one --option-id is required")
 
     catalog = ParquetDataCatalog(str(catalog_dir))
-    perp_quotes = catalog.query_quote_ticks([perp_id])
+    perp_quotes = catalog.query_quotes([perp_id])
     perp_quote_mid, _ = latest_quote_mid(perp_quotes)
     snapshots = [
         latest_option_snapshot(catalog, option_id)

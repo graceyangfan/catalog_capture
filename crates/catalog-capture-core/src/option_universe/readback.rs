@@ -272,7 +272,9 @@ fn assert_quote_rows(
     min_rows: i64,
 ) -> Result<usize> {
     let rows = catalog
-        .quote_ticks(Some(vec![instrument_id.to_string()]), None, None)
+        .quotes()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .with_context(|| format!("failed to read quotes for {instrument_id}"))?;
     assert_min_rows(&rows, min_rows, &format!("quotes[{instrument_id}]"))?;
     assert_matching_instrument_ids(&rows, instrument_id, &format!("quotes[{instrument_id}]"))?;
@@ -286,14 +288,9 @@ fn assert_mark_price_rows(
     min_rows: i64,
 ) -> Result<usize> {
     let rows = catalog
-        .query::<MarkPriceUpdate>(
-            Some(vec![instrument_id.to_string()]),
-            None,
-            None,
-            None,
-            None,
-            true,
-        )
+        .query::<MarkPriceUpdate>()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .with_context(|| format!("failed to read mark prices for {instrument_id}"))?;
     assert_min_rows(&rows, min_rows, &format!("mark_prices[{instrument_id}]"))?;
     assert_matching_instrument_ids(
@@ -314,14 +311,9 @@ fn assert_index_price_rows(
     min_rows: i64,
 ) -> Result<usize> {
     let rows = catalog
-        .query::<IndexPriceUpdate>(
-            Some(vec![instrument_id.to_string()]),
-            None,
-            None,
-            None,
-            None,
-            true,
-        )
+        .query::<IndexPriceUpdate>()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .with_context(|| format!("failed to read index prices for {instrument_id}"))?;
     assert_min_rows(&rows, min_rows, &format!("index_prices[{instrument_id}]"))?;
     assert_matching_instrument_ids(
@@ -342,7 +334,9 @@ fn assert_order_book_delta_rows(
     min_rows: i64,
 ) -> Result<usize> {
     let rows = catalog
-        .order_book_deltas(Some(vec![instrument_id.to_string()]), None, None)
+        .order_book_deltas()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .with_context(|| format!("failed to read order book deltas for {instrument_id}"))?;
     assert_min_rows(
         &rows,
@@ -367,7 +361,9 @@ fn assert_trade_rows(
     min_rows: i64,
 ) -> Result<usize> {
     let rows = catalog
-        .trade_ticks(Some(vec![instrument_id.to_string()]), None, None)
+        .trades()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .with_context(|| format!("failed to read trade ticks for {instrument_id}"))?;
     assert_min_rows(&rows, min_rows, &format!("trade_ticks[{instrument_id}]"))?;
     assert_matching_instrument_ids(
@@ -388,7 +384,9 @@ fn assert_option_greeks_rows(
     min_rows: i64,
 ) -> Result<usize> {
     let rows = catalog
-        .option_greeks(Some(vec![instrument_id.to_string()]), None, None)
+        .option_greeks()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .with_context(|| format!("failed to read option greeks for {instrument_id}"))?;
     assert_min_rows(&rows, min_rows, &format!("option_greeks[{instrument_id}]"))?;
     assert_matching_instrument_ids(
@@ -423,7 +421,9 @@ fn assert_option_greeks_rows(
 
 fn validate_funding_rates(catalog: &mut ParquetDataCatalog, instrument_id: &str) -> Result<usize> {
     let rows = catalog
-        .funding_rates(Some(vec![instrument_id.to_string()]), None, None)
+        .funding_rates()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .with_context(|| format!("failed to read funding rates for {instrument_id}"))?;
     if rows.is_empty() {
         bail!("expected funding parquet rows for {instrument_id}");
@@ -439,7 +439,9 @@ fn validate_bars(
     let mut counts = Vec::with_capacity(bar_types.len());
     for bar_type in bar_types {
         let rows = catalog
-            .bars(Some(vec![bar_type.clone()]), None, None)
+            .bars()
+            .identifiers(vec![bar_type.clone()])
+            .execute()
             .with_context(|| format!("failed to read bars for {bar_type}"))?;
         assert_min_rows(&rows, min_rows, &format!("bars[{bar_type}]"))?;
         ParquetDataCatalog::check_ascending_timestamps(&rows, &format!("bars[{bar_type}]"))?;
@@ -457,17 +459,14 @@ fn probe_contract_state(
     require: bool,
 ) -> Result<(usize, usize)> {
     let statuses = catalog
-        .query::<InstrumentStatus>(
-            Some(vec![instrument_id.to_string()]),
-            None,
-            None,
-            None,
-            None,
-            true,
-        )
+        .query::<InstrumentStatus>()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .unwrap_or_default();
     let closes = catalog
-        .instrument_closes(Some(vec![instrument_id.to_string()]), None, None)
+        .instrument_closes()
+        .identifiers(vec![instrument_id.to_string()])
+        .execute()
         .unwrap_or_default();
 
     if require {

@@ -28,7 +28,7 @@ when you intentionally develop against a different Nautilus checkout.
 
 | Catalog Capture | Nautilus Trader ref |
 |-----------------|---------------------|
-| 0.1.x / main | `1f3d1b8e079c1a50c7a93a8e97862f1f348d7670` |
+| 0.1.x / main | `61383d1a2cb10eab907dbf441613c114dcf49468` |
 
 Fork repository: [graceyangfan/nautilus_trader](https://github.com/graceyangfan/nautilus_trader),
 branch `codex/quantity-commission-live`. CI checks out the immutable commit above.
@@ -40,7 +40,7 @@ select the same immutable project-fork commit. It merges official develop with
 inventory-unit commissions, exact gross execution quantities, unresolved command
 retention and terminal quantity normalization. Predict uses these Native APIs
 directly; an unmodified upstream checkout is not interchangeable.
-The current pin includes official develop `83529d1cd11d8a23179cf52d70b013b831923a32`
+The current pin includes official develop `6702552d2e0653ced9581b0d86701594b165cbc0`
 (NautilusTrader 0.69.0).
 Hyperliquid instrument-request completion and partial metadata refreshes use the
 official implementation; the fork no longer carries separate patches for them.
@@ -48,6 +48,11 @@ Binance book replay timestamp ordering also follows official develop.
 
 See [quantity commissions](../reference/quantity-commission.md) for supported
 account/fee semantics and [validation](../reference/predict-validation.md) for checks.
+
+The current source API is required. Catalog queries use named builders in Rust
+and `query_quotes` / `query_trades` in Python; old API aliases are not provided.
+Crypto option definitions must include separate strike, premium and settlement
+currencies. Use current-schema instrument definitions.
 
 ## Toolchain
 

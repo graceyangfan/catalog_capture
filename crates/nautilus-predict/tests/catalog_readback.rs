@@ -390,10 +390,14 @@ fn native_six_selectors_roll_and_read_back() {
         let mut previous_end = 0;
         for (_, _, id) in markets {
             let depths = catalog
-                .order_book_depths(Some(vec![id.clone()]), None, None)
+                .order_book_depths()
+                .identifiers(vec![id.clone()])
+                .execute()
                 .unwrap();
             let trades = catalog
-                .trade_ticks(Some(vec![id.clone()]), None, None)
+                .trades()
+                .identifiers(vec![id.clone()])
+                .execute()
                 .unwrap();
             assert!(!depths.is_empty(), "nonempty depth for {id}");
             assert!(

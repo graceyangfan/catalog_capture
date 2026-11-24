@@ -654,10 +654,14 @@ fn plain_catalog_backtest(root: &std::path::Path, instrument: InstrumentAny) -> 
     let mut catalog = ParquetDataCatalog::new(root, None, None, None, None);
     // Ordinary Native queries: no continuity reader, initializer filtering or inserted controls.
     let rows = catalog
-        .query::<OrderBookDelta>(Some(vec![id.to_string()]), None, None, None, None, true)
+        .query::<OrderBookDelta>()
+        .identifiers(vec![id.to_string()])
+        .execute()
         .unwrap();
     let trades = catalog
-        .query::<TradeTick>(Some(vec![id.to_string()]), None, None, None, None, true)
+        .query::<TradeTick>()
+        .identifiers(vec![id.to_string()])
+        .execute()
         .unwrap();
     let controls = rows
         .iter()

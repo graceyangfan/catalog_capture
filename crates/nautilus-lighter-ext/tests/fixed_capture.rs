@@ -232,7 +232,7 @@ async fn fixed_market_records_and_reads_back_all_five_families() {
     assert_eq!(info["start_price"], "2392.6418531263384125");
     assert_eq!(info["start_price_timestamp"], 1792480500_u64);
     assert_eq!(info["oracle"]["precision"], 16);
-    let trades = catalog.trade_ticks(None, None, None).unwrap();
+    let trades = catalog.trades().execute().unwrap();
     assert_eq!(
         trades.len(),
         1,
@@ -247,7 +247,7 @@ async fn fixed_market_records_and_reads_back_all_five_families() {
         trades[0].price.to_string(),
         source["trades"][0]["price"].as_str().unwrap()
     );
-    let deltas = catalog.order_book_deltas(None, None, None).unwrap();
+    let deltas = catalog.order_book_deltas().execute().unwrap();
     assert!(deltas.iter().any(|d| d.action == BookAction::Clear));
     assert!(deltas.iter().any(|d| d.action == BookAction::Delete));
     let mut book = OrderBook::new(id, BookType::L2_MBP);
@@ -256,9 +256,7 @@ async fn fixed_market_records_and_reads_back_all_five_families() {
     }
     assert_eq!(book.best_bid_price().unwrap().to_string(), "0.38");
     assert_eq!(book.best_ask_price().unwrap().to_string(), "0.41");
-    let oracle = catalog
-        .query::<IndexPriceUpdate>(None, None, None, None, None, true)
-        .unwrap();
+    let oracle = catalog.query::<IndexPriceUpdate>().execute().unwrap();
     assert_eq!(oracle.len(), 2, "replayed oracle batch must be suppressed");
     for point in &oracle {
         assert_eq!(point.value.precision, 16);

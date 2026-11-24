@@ -965,7 +965,9 @@ mod tests {
         let mut catalog = ParquetDataCatalog::new(&root, None, None, None, None);
         assert_eq!(
             catalog
-                .order_book_deltas(Some(vec![id.to_string()]), None, None)
+                .order_book_deltas()
+                .identifiers(vec![id.to_string()])
+                .execute()
                 .unwrap()
                 .len(),
             6

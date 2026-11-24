@@ -88,7 +88,7 @@ def main() -> int:
     catalog = ParquetDataCatalog(str(args.catalog_dir))
     data_types = catalog.list_data_types()
 
-    quotes = catalog.query_quote_ticks([instrument_id])
+    quotes = catalog.query_quotes([instrument_id])
     mark_prices = catalog.query_mark_price_updates([instrument_id])
     index_prices = catalog.query_index_price_updates([instrument_id])
 
@@ -134,7 +134,7 @@ def main() -> int:
 
     trade_count = 0
     if args.min_trade_rows > 0:
-        trades = catalog.query_trade_ticks([instrument_id])
+        trades = catalog.query_trades([instrument_id])
         assert len(trades) >= args.min_trade_rows, (
             f"expected at least {args.min_trade_rows} trade ticks for {instrument_id}, "
             f"got {len(trades)}"

@@ -1362,7 +1362,9 @@ mod tests {
             &root, None, None, None, None,
         );
         let physical = catalog
-            .query::<OrderBookDelta>(Some(vec![id.to_string()]), None, None, None, None, true)
+            .query::<OrderBookDelta>()
+            .identifiers(vec![id.to_string()])
+            .execute()
             .unwrap();
         let checkpoint_rows = physical
             .iter()

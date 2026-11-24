@@ -308,7 +308,9 @@ mod tests {
 
         let mut catalog = ParquetDataCatalog::new(&dir, None, None, None, None);
         let rows = catalog
-            .order_book_depths(Some(vec![id.to_string()]), None, None)
+            .order_book_depths()
+            .identifiers(vec![id.to_string()])
+            .execute()
             .unwrap();
         assert_eq!(rows, vec![first, second]);
         drop(catalog);

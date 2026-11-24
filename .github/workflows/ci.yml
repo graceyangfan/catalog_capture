@@ -20,7 +20,7 @@ env:
   RUSTUP_TOOLCHAIN: 1.100.0
   # Immutable project fork baseline, shared with bootstrap-deps.sh.
   NAUTILUS_TRADER_REPOSITORY: graceyangfan/nautilus_trader
-  NAUTILUS_TRADER_REF: 1f3d1b8e079c1a50c7a93a8e97862f1f348d7670
+  NAUTILUS_TRADER_REF: 61383d1a2cb10eab907dbf441613c114dcf49468
 
 jobs:
   pre-commit:
@@ -63,7 +63,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
       - name: Install offline validation tools
         run: pip install pre-commit predict-sdk==0.0.22 requests websocket-client websockets python-dotenv
@@ -192,3 +192,61 @@ jobs:
       - name: Check licenses
         working-directory: catalog_capture
         run: ./scripts/cargo.sh deny check licenses
+
+  native-readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: -C debuginfo=0 -C link-arg=-fuse-ld=lld
+    steps:
+      - name: Checkout catalog capture
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: catalog_capture
+
+      - name: Checkout pinned Native source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ env.NAUTILUS_TRADER_REPOSITORY }}
+          ref: ${{ env.NAUTILUS_TRADER_REF }}
+          path: nautilus_trader_quantity_commission
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+
+      - name: Install Native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y capnproto libssl-dev pkg-config lld
+
+      - name: Cache Native build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            nautilus_trader_quantity_commission/target
+          key: native-${{ runner.os }}-${{ runner.arch }}-rust1.100.0-cp313-${{ env.NAUTILUS_TRADER_REF }}-${{ hashFiles('nautilus_trader_quantity_commission/Cargo.lock', 'nautilus_trader_quantity_commission/python/pyproject.toml') }}
+
+      - name: Build pinned Native Python extension
+        working-directory: nautilus_trader_quantity_commission/python
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install "maturin==1.16.0"
+          VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" PYO3_PYTHON="$PWD/.venv/bin/python" maturin develop --profile ci-pr --locked
+
+      - name: Verify Native catalog readback
+        working-directory: catalog_capture
+        env:
+          NAUTILUS_PYTHON_READBACK_TESTS: "1"
+        run: ../nautilus_trader_quantity_commission/python/.venv/bin/python -m unittest discover -s tests -p 'test_native_catalog_readback.py'

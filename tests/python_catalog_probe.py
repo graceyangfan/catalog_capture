@@ -23,7 +23,7 @@ def main() -> int:
 
     catalog = load_catalog(args.catalog_dir)
     instruments = require_instrument(catalog, args.instrument_id)
-    quotes = catalog.query_quote_ticks(identifiers=[args.instrument_id])
+    quotes = catalog.query_quotes(identifiers=[args.instrument_id])
 
     assert len(quotes) >= args.min_quotes, (
         f"expected at least {args.min_quotes} quotes for {args.instrument_id}, got {len(quotes)}"

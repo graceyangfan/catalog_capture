@@ -93,7 +93,7 @@ def assert_quotes(
     instrument_id: str,
     min_rows: int,
 ) -> int:
-    quotes = catalog.query_quote_ticks([instrument_id])
+    quotes = catalog.query_quotes([instrument_id])
     assert len(quotes) >= min_rows, (
         f"expected at least {min_rows} quotes for {instrument_id}, got {len(quotes)}"
     )
@@ -137,7 +137,7 @@ def assert_trade_ticks(
     instrument_id: str,
     min_rows: int,
 ) -> int:
-    trades = catalog.query_trade_ticks([instrument_id])
+    trades = catalog.query_trades([instrument_id])
     assert len(trades) >= min_rows, (
         f"expected at least {min_rows} trade ticks for {instrument_id}, "
         f"got {len(trades)}"
@@ -315,7 +315,7 @@ def main() -> int:
         )
         option_trades = 0
         if args.min_option_trade_rows > 0:
-            trades = catalog.query_trade_ticks([option_id])
+            trades = catalog.query_trades([option_id])
             if len(trades) >= args.min_option_trade_rows:
                 assert all(str(item.instrument_id) == option_id for item in trades)
                 assert_monotonic_ts_init(trades, f"trade_ticks[{option_id}]")

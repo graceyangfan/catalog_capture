@@ -62,7 +62,7 @@ def main() -> int:
     assert sealed_count > 0, f"expected sealed parquet under {catalog_dir}"
 
     catalog = ParquetDataCatalog(str(catalog_dir))
-    quotes = catalog.query_quote_ticks([args.instrument_id])
+    quotes = catalog.query_quotes([args.instrument_id])
     assert len(quotes) >= args.min_quotes, (
         f"expected at least {args.min_quotes} quotes for {args.instrument_id}, "
         f"got {len(quotes)}"

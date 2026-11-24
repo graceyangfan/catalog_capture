@@ -43,7 +43,9 @@ pub fn validate_order_book_replay(
     let mut catalog = ParquetDataCatalog::new(catalog_root, None, None, None, None);
     let instrument_ids = Some(vec![instrument.clone()]);
     let rows = catalog
-        .order_book_deltas(instrument_ids.clone(), None, None)
+        .order_book_deltas()
+        .maybe_identifiers(instrument_ids.clone())
+        .execute()
         .with_context(|| format!("failed to read order_book_deltas for {instrument}"))?;
     if rows.is_empty() {
         bail!("no order_book_deltas rows found for {instrument}");
@@ -81,11 +83,11 @@ pub fn validate_order_book_replay(
     let mut snapshot_segment_count = 0;
     for (start, end) in &intervals {
         let segment_rows = catalog
-            .order_book_deltas(
-                instrument_ids.clone(),
-                Some((*start).into()),
-                Some((*end).into()),
-            )
+            .order_book_deltas()
+            .maybe_identifiers(instrument_ids.clone())
+            .start((*start).into())
+            .end((*end).into())
+            .execute()
             .with_context(|| format!("failed to read segment {start}_{end} for {instrument}"))?;
         segment_rows
             .first()

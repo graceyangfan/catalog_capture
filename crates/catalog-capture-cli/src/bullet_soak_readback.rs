@@ -78,40 +78,26 @@ fn readback(root: &Path, boundary: Option<u64>) -> anyhow::Result<Value> {
     );
 
     let physical_segments = physical_book_segments(root, id)?;
-    let deltas = catalog.query::<OrderBookDelta>(
-        Some(vec![id.to_string()]),
-        None,
-        None,
-        None,
-        None,
-        true,
-    )?;
-    let trades =
-        catalog.query::<TradeTick>(Some(vec![id.to_string()]), None, None, None, None, true)?;
-    let marks = catalog.query::<MarkPriceUpdate>(
-        Some(vec![id.to_string()]),
-        None,
-        None,
-        None,
-        None,
-        true,
-    )?;
-    let indices = catalog.query::<IndexPriceUpdate>(
-        Some(vec![id.to_string()]),
-        None,
-        None,
-        None,
-        None,
-        true,
-    )?;
-    let settled = catalog.query::<FundingRateUpdate>(
-        Some(vec![id.to_string()]),
-        None,
-        None,
-        None,
-        None,
-        true,
-    )?;
+    let deltas = catalog
+        .query::<OrderBookDelta>()
+        .identifiers(vec![id.to_string()])
+        .execute()?;
+    let trades = catalog
+        .query::<TradeTick>()
+        .identifiers(vec![id.to_string()])
+        .execute()?;
+    let marks = catalog
+        .query::<MarkPriceUpdate>()
+        .identifiers(vec![id.to_string()])
+        .execute()?;
+    let indices = catalog
+        .query::<IndexPriceUpdate>()
+        .identifiers(vec![id.to_string()])
+        .execute()?;
+    let settled = catalog
+        .query::<FundingRateUpdate>()
+        .identifiers(vec![id.to_string()])
+        .execute()?;
     anyhow::ensure!(
         !deltas.is_empty()
             && !trades.is_empty()

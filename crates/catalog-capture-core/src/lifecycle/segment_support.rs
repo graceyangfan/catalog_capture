@@ -71,13 +71,12 @@ pub(crate) fn segment_runtime_parts(config: &CaptureConfig) -> Result<SegmentRun
         CompressionKind::Snappy => Compression::SNAPPY,
         CompressionKind::Zstd => Compression::ZSTD(Default::default()),
     };
-    let catalog = ParquetDataCatalog::new(
-        Path::new(uri),
-        None,
-        Some(config.flush_rows),
-        Some(compression),
-        Some(config.flush_rows),
-    );
+    let catalog = ParquetDataCatalog::builder()
+        .uri(Path::new(uri))
+        .batch_size(config.flush_rows)
+        .compression(compression)
+        .max_row_group_size(config.flush_rows)
+        .build()?;
 
     Ok(SegmentRuntimeParts {
         catalog,

@@ -377,7 +377,7 @@ mod tests {
         enums::OptionKind,
         identifiers::{InstrumentId, Symbol},
         instruments::{CryptoOption, InstrumentAny},
-        types::{Currency, Money, Price, Quantity},
+        types::{Currency, Price, Quantity},
     };
 
     use super::*;
@@ -398,9 +398,10 @@ mod tests {
                 .instrument_id(InstrumentId::from(format!("{symbol}.DERIBIT").as_str()))
                 .raw_symbol(Symbol::from(symbol))
                 .underlying(Currency::from("BTC"))
-                .quote_currency(Currency::from("USD"))
+                .strike_currency(Currency::from("USD"))
+                .quote_currency(Currency::from("BTC"))
                 .settlement_currency(Currency::from("BTC"))
-                .is_inverse(false)
+                .is_inverse(true)
                 .option_kind(kind)
                 .strike_price(Price::from(strike))
                 .activation_ns(UnixNanos::from(1_700_000_000_000_000_000u64))
@@ -412,7 +413,6 @@ mod tests {
                 .multiplier(Quantity::from(1))
                 .lot_size(Quantity::from("0.1"))
                 .min_quantity(Quantity::from("0.1"))
-                .min_notional(Money::new(10.0, Currency::from("USD")))
                 .ts_event(0.into())
                 .ts_init(0.into())
                 .build()

@@ -56,7 +56,7 @@ futures-util = { workspace = true, optional = true }
 base64 = { version = "0.22", optional = true }
 anyhow.workspace = true
 async-trait = { workspace = true, optional = true }
-arrow = "59.3.0"
+arrow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 nautilus-common = { workspace = true, optional = true }

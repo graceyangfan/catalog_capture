@@ -131,14 +131,12 @@ async fn mainnet_fixed_market_catalog_readback() {
         instruments[0].info().unwrap()["start_price"],
         expected.instrument.info().unwrap()["start_price"]
     );
-    let trades = catalog.trade_ticks(None, None, None).unwrap();
+    let trades = catalog.trades().execute().unwrap();
     assert!(!trades.is_empty());
-    let deltas = catalog.order_book_deltas(None, None, None).unwrap();
+    let deltas = catalog.order_book_deltas().execute().unwrap();
     assert!(!deltas.is_empty());
     let replay = catalog_capture_core::validate_order_book_replay(&root, id, true).unwrap();
-    let oracle = catalog
-        .query::<IndexPriceUpdate>(None, None, None, None, None, true)
-        .unwrap();
+    let oracle = catalog.query::<IndexPriceUpdate>().execute().unwrap();
     assert!(oracle.len() > 1);
     assert!(
         oracle.last().unwrap().ts_event.as_u64() / 1_000_000_000 >= capture_start_secs + 10,
@@ -190,11 +188,9 @@ fn rolling_catalog_readback() {
     let root = PathBuf::from(std::env::var("LIGHTER_TEST_CATALOG").expect("catalog path"));
     let mut catalog = ParquetDataCatalog::new(&root, None, None, None, None);
     let instruments = catalog.instruments(None, None, None).unwrap();
-    let trades = catalog.trade_ticks(None, None, None).unwrap();
-    let deltas = catalog.order_book_deltas(None, None, None).unwrap();
-    let prices = catalog
-        .query::<IndexPriceUpdate>(None, None, None, None, None, true)
-        .unwrap();
+    let trades = catalog.trades().execute().unwrap();
+    let deltas = catalog.order_book_deltas().execute().unwrap();
+    let prices = catalog.query::<IndexPriceUpdate>().execute().unwrap();
     let custom = catalog
         .query_custom_data_dynamic("LighterOpenInterest", None, None, None, None, None, true)
         .unwrap();

@@ -559,13 +559,12 @@ impl NautilusCatalogSink {
             .catalog_uri
             .strip_prefix("file://")
             .unwrap_or(&config.catalog_uri);
-        let catalog = ParquetDataCatalog::new(
-            Path::new(uri),
-            None,
-            Some(config.flush_rows),
-            Some(compression),
-            Some(config.flush_rows),
-        );
+        let catalog = ParquetDataCatalog::builder()
+            .uri(Path::new(uri))
+            .batch_size(config.flush_rows)
+            .compression(compression)
+            .max_row_group_size(config.flush_rows)
+            .build()?;
 
         Ok(Self {
             catalog,
@@ -901,7 +900,9 @@ mod book_delta_batch_tests {
         sink.seal_all().unwrap();
         let mut catalog = ParquetDataCatalog::new(&root, None, None, None, None);
         let rows = catalog
-            .order_book_deltas(Some(vec![id.to_string()]), None, None)
+            .order_book_deltas()
+            .identifiers(vec![id.to_string()])
+            .execute()
             .unwrap();
         assert_eq!(rows.len(), snapshot.deltas.len());
         assert_eq!(rows[0].action, BookAction::Clear);
@@ -936,7 +937,9 @@ mod book_delta_batch_tests {
         sink.seal_all().unwrap();
         let mut catalog = ParquetDataCatalog::new(&root, None, None, None, None);
         let rows = catalog
-            .order_book_deltas(Some(vec![id.to_string()]), None, None)
+            .order_book_deltas()
+            .identifiers(vec![id.to_string()])
+            .execute()
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].action, BookAction::Clear);
@@ -974,7 +977,9 @@ mod book_delta_batch_tests {
 
         let mut catalog = ParquetDataCatalog::new(&root, None, None, None, None);
         let rows = catalog
-            .order_book_deltas(Some(vec![instrument_id.to_string()]), None, None)
+            .order_book_deltas()
+            .identifiers(vec![instrument_id.to_string()])
+            .execute()
             .expect("read grouped snapshot");
         assert_eq!(rows.len(), grouped.deltas.len());
         assert_eq!(rows[0].action, BookAction::Clear);
@@ -1080,7 +1085,9 @@ mod book_delta_batch_tests {
             sink.seal_all_for_shutdown().unwrap();
             let mut catalog = ParquetDataCatalog::new(root, None, None, None, None);
             catalog
-                .order_book_deltas(Some(vec![id.to_string()]), None, None)
+                .order_book_deltas()
+                .identifiers(vec![id.to_string()])
+                .execute()
                 .unwrap()
         };
         let raw = write(&raw_root, vec![initial.clone(), continuation.clone()]);
@@ -1157,10 +1164,14 @@ mod book_delta_batch_tests {
         let mut first = ParquetDataCatalog::new(&continuous_root, None, None, None, None);
         let mut second = ParquetDataCatalog::new(&segmented_root, None, None, None, None);
         let a = first
-            .order_book_deltas(Some(vec![id.to_string()]), None, None)
+            .order_book_deltas()
+            .identifiers(vec![id.to_string()])
+            .execute()
             .unwrap();
         let b = second
-            .order_book_deltas(Some(vec![id.to_string()]), None, None)
+            .order_book_deltas()
+            .identifiers(vec![id.to_string()])
+            .execute()
             .unwrap();
         assert_eq!(a, b);
         assert_eq!(

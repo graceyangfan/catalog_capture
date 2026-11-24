@@ -665,10 +665,14 @@ async fn run_with_capture(
             for market in [OLD, NEW] {
                 let id = instrument(market, 1);
                 let depths = catalog
-                    .order_book_depths(Some(vec![id.to_string()]), None, None)
+                    .order_book_depths()
+                    .identifiers(vec![id.to_string()])
+                    .execute()
                     .unwrap();
                 let trades = catalog
-                    .trade_ticks(Some(vec![id.to_string()]), None, None)
+                    .trades()
+                    .identifiers(vec![id.to_string()])
+                    .execute()
                     .unwrap();
                 assert!(
                     !depths.is_empty() && !trades.is_empty(),

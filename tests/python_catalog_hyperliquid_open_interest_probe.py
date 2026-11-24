@@ -54,7 +54,7 @@ def main() -> int:
     assert instruments, f"expected instrument metadata for {args.instrument_id}"
     assert str(instruments[0].id) == args.instrument_id
 
-    quotes = catalog.query_quote_ticks([args.instrument_id])
+    quotes = catalog.query_quotes([args.instrument_id])
     assert len(quotes) >= args.min_quotes, (
         f"expected at least {args.min_quotes} quotes for {args.instrument_id}, got {len(quotes)}"
     )

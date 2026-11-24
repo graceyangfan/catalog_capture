@@ -54,7 +54,7 @@ class NativeCatalogReadbackTests(unittest.TestCase):
             1,
         )
         self.catalog.write_instruments([instrument])
-        self.catalog.write_quote_ticks(
+        self.catalog.write_quotes(
             [
                 m.QuoteTick(
                     instrument_id,
@@ -93,6 +93,37 @@ class NativeCatalogReadbackTests(unittest.TestCase):
             with self.subTest(probe=path.name):
                 self.run_probe(path.name, "--help")
         self.run_probe("probe_segment_seal_readback.py", "--help")
+
+    def test_option_currencies_survive_native_catalog_roundtrip(self):
+        m = self.model
+        usd = m.Currency.from_str("USD")
+        btc = m.Currency.from_str("BTC")
+        instrument_id = m.InstrumentId.from_str("BTC-26JUN26-65000-C.DERIBIT")
+        option = m.CryptoOption(
+            instrument_id=instrument_id,
+            raw_symbol=m.Symbol("BTC-26JUN26-65000-C"),
+            underlying=btc,
+            option_kind=m.OptionKind.CALL,
+            strike_price=m.Price.from_str("65000"),
+            strike_currency=usd,
+            quote_currency=btc,
+            settlement_currency=btc,
+            is_inverse=True,
+            activation_ns=0,
+            expiration_ns=1_782_460_800_000_000_000,
+            price_precision=4,
+            size_precision=1,
+            price_increment=m.Price.from_str("0.0001"),
+            size_increment=m.Quantity.from_str("0.1"),
+            ts_event=1000,
+            ts_init=1000,
+        )
+        self.catalog.write_instruments([option])
+        [restored] = self.catalog.instruments(instrument_ids=[str(instrument_id)])
+        self.assertEqual(restored.strike_currency, usd)
+        self.assertEqual(restored.quote_currency, btc)
+        self.assertEqual(restored.settlement_currency, btc)
+        self.assertTrue(restored.is_inverse)
 
     def test_quote_and_segment_probes_read_populated_native_catalog(self):
         output = self.run_probe(

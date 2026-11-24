@@ -1155,7 +1155,9 @@ mod tests {
         assert!(actor.shutdown_all().is_err());
         let mut catalog = ParquetDataCatalog::new(&root, None, None, None, None);
         let rows = catalog
-            .order_book_deltas(Some(vec![healthy_id.to_string()]), None, None)
+            .order_book_deltas()
+            .identifiers(vec![healthy_id.to_string()])
+            .execute()
             .unwrap();
         assert_eq!(
             rows.iter()
@@ -1297,7 +1299,9 @@ mod tests {
         assert!(actor.shutdown_all().is_err());
         let mut catalog = ParquetDataCatalog::new(&root, None, None, None, None);
         let rows = catalog
-            .order_book_deltas(Some(vec![id.to_string()]), None, None)
+            .order_book_deltas()
+            .identifiers(vec![id.to_string()])
+            .execute()
             .unwrap();
         assert!(rows.iter().any(|row| row.action == BookAction::Clear));
         assert_eq!(rows.last().unwrap().action, BookAction::Update);
@@ -1750,7 +1754,9 @@ mod tests {
         let mut catalog = ParquetDataCatalog::new(&dir, None, None, None, None);
         for id in [old, new, binance] {
             let rows = catalog
-                .quote_ticks(Some(vec![id.to_string()]), None, None)
+                .quotes()
+                .identifiers(vec![id.to_string()])
+                .execute()
                 .unwrap();
             assert_eq!(rows.len(), 1, "exactly one accepted quote for {id}");
         }

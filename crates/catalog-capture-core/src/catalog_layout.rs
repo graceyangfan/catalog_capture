@@ -237,7 +237,9 @@ mod tests {
         // Same load style as cjp_mm_rs: ParquetDataCatalog::new(root, …) then query.
         let mut catalog = ParquetDataCatalog::new(&root, None, None, None, None);
         let rows = catalog
-            .quote_ticks(Some(vec![instrument_id.to_string()]), None, None)
+            .quotes()
+            .identifiers(vec![instrument_id.to_string()])
+            .execute()
             .expect("query quote_ticks after capture write");
         assert_eq!(rows.len(), 2, "expected both quotes back from catalog");
         assert_eq!(rows[0].instrument_id, instrument_id);

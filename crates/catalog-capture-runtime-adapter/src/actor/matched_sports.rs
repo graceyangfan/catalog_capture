@@ -1072,15 +1072,15 @@ mod tests {
         let mut catalog = nautilus_persistence::backend::parquet::catalog::ParquetDataCatalog::new(
             &root, None, None, None, None,
         );
-        let depths = catalog.order_book_depths(None, None, None).unwrap();
+        let depths = catalog.order_book_depths().execute().unwrap();
         assert_eq!(depths.len(), 1);
         assert_eq!(
             depths[0].instrument_id,
             first.outcomes[0].predict_instrument
         );
-        let deltas = catalog.order_book_deltas(None, None, None).unwrap();
+        let deltas = catalog.order_book_deltas().execute().unwrap();
         assert_eq!(deltas.len(), 2);
-        let trades = catalog.trade_ticks(None, None, None).unwrap();
+        let trades = catalog.trades().execute().unwrap();
         assert_eq!(trades.len(), 3);
         assert!(
             !trades
@@ -1160,7 +1160,7 @@ mod tests {
         let mut catalog = nautilus_persistence::backend::parquet::catalog::ParquetDataCatalog::new(
             &root, None, None, None, None,
         );
-        assert_eq!(catalog.trade_ticks(None, None, None).unwrap().len(), 3);
+        assert_eq!(catalog.trades().execute().unwrap().len(), 3);
         let audit = std::fs::read_to_string(root.join("matched_sports_capture.jsonl")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         assert!(
@@ -1481,7 +1481,7 @@ mod tests {
         let mut catalog = nautilus_persistence::backend::parquet::catalog::ParquetDataCatalog::new(
             &root, None, None, None, None,
         );
-        let trades = catalog.trade_ticks(None, None, None).unwrap();
+        let trades = catalog.trades().execute().unwrap();
         assert_eq!(trades.len(), 15);
         assert!(
             trades
@@ -1498,7 +1498,7 @@ mod tests {
                 "retired late trade was recorded"
             );
         }
-        let depths = catalog.order_book_depths(None, None, None).unwrap();
+        let depths = catalog.order_book_depths().execute().unwrap();
         assert_eq!(depths.len(), 5);
         for market in [&first, &next] {
             let expected = 2;
@@ -1523,7 +1523,7 @@ mod tests {
                 assert_eq!(report.final_ask_level_count, 1);
             }
         }
-        let deltas = catalog.order_book_deltas(None, None, None).unwrap();
+        let deltas = catalog.order_book_deltas().execute().unwrap();
         assert!(
             deltas
                 .iter()
@@ -1715,11 +1715,8 @@ mod tests {
         let mut catalog = nautilus_persistence::backend::parquet::catalog::ParquetDataCatalog::new(
             &root, None, None, None, None,
         );
-        assert_eq!(catalog.trade_ticks(None, None, None).unwrap().len(), 6);
-        assert_eq!(
-            catalog.order_book_depths(None, None, None).unwrap().len(),
-            2
-        );
+        assert_eq!(catalog.trades().execute().unwrap().len(), 6);
+        assert_eq!(catalog.order_book_depths().execute().unwrap().len(), 2);
         for id in next.instrument_ids() {
             assert_eq!(
                 catalog

@@ -294,7 +294,9 @@ fn native_catalog_roundtrip_keeps_settlement_and_estimate_in_separate_families()
         .write_custom_data_batch(vec![estimate.into_custom_data()], None, None, None)
         .unwrap();
     let settled = catalog
-        .query::<FundingRateUpdate>(Some(vec![id().to_string()]), None, None, None, None, true)
+        .query::<FundingRateUpdate>()
+        .identifiers(vec![id().to_string()])
+        .execute()
         .unwrap();
     assert_eq!(settled.len(), 5);
     assert_eq!(settled[4].rate, settlements[4].rate);
@@ -457,14 +459,10 @@ fn recorded_funding_catalog_readback() -> anyhow::Result<()> {
             && contract["funding_spread_applied"] == false,
         "recorded funding basis mismatch"
     );
-    let settled = catalog.query::<FundingRateUpdate>(
-        Some(vec![id.to_string()]),
-        None,
-        None,
-        None,
-        None,
-        true,
-    )?;
+    let settled = catalog
+        .query::<FundingRateUpdate>()
+        .identifiers(vec![id.to_string()])
+        .execute()?;
     anyhow::ensure!(!settled.is_empty(), "no Native settled funding rows");
     let mut times = HashSet::new();
     for row in &settled {
