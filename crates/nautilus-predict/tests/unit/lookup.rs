@@ -498,6 +498,62 @@ fn instrument_snapshots_follow_native_purge_and_retained_order_ownership() {
 }
 
 #[test]
+fn live_instrument_updates_retire_manual_host_mirrors_and_stop_unsubscribes() {
+    use nautilus_common::msgbus::{publish_instrument, switchboard::get_instrument_topic};
+    use nautilus_model::instruments::Instrument;
+
+    use crate::{
+        http::models::{PredictMarket, PredictResponse},
+        providers::instruments_from_market,
+    };
+
+    let (mut client, cache) = client();
+    let response: PredictResponse<PredictMarket> =
+        serde_json::from_str(include_str!("../../test_data/market_2859346.json")).unwrap();
+    let (_, definitions) = instruments_from_market(&response.data, 1.into()).unwrap();
+    for definition in &definitions {
+        cache
+            .borrow_mut()
+            .add_instrument(definition.clone())
+            .unwrap();
+        client.on_instrument(definition.clone());
+    }
+    client.subscribe_instruments();
+    cache.borrow_mut().purge_instrument(definitions[0].id());
+    publish_instrument(get_instrument_topic(definitions[1].id()), &definitions[1]);
+    assert_eq!(client.metadata.instruments.len(), 1);
+    assert!(
+        client
+            .metadata
+            .instruments
+            .get_cloned(&definitions[0].id())
+            .is_none()
+    );
+    assert!(
+        client
+            .metadata
+            .instruments
+            .get_cloned(&definitions[1].id())
+            .is_some()
+    );
+
+    client.stop().unwrap();
+    publish_instrument(get_instrument_topic(definitions[0].id()), &definitions[0]);
+    assert_eq!(
+        client.metadata.instruments.len(),
+        1,
+        "stopped clients cannot acquire new mirrors"
+    );
+    assert!(
+        client
+            .metadata
+            .instruments
+            .get_cloned(&definitions[0].id())
+            .is_none()
+    );
+}
+
+#[test]
 fn wallet_snapshot_cannot_mix_old_order_with_new_native_pending_markers() {
     use alloy::primitives::U256;
     use nautilus_model::{

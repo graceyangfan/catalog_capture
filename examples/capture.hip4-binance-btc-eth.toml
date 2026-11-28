@@ -6,7 +6,7 @@
 # Credentials: env/predictfun.toml and env/binance-spot-sbe.toml (Ed25519).
 [runtime]
 capture_seconds = 0
-shutdown_timeout_secs = 10
+timeout_disconnection_secs = 10
 delay_post_stop_secs = 2
 node_name = "CAPTURE-HIP4-BINANCE-BTC-ETH"
 

@@ -96,6 +96,15 @@ transmitted write retain distinct outcomes. Trading commands are not replayed.
 | Causal cash retry | Up to 5 attempts with 1-second waits | Recover a changed block or a balance snapshot older than a confirmed fill |
 | Initial account application | 10-millisecond checks within the request deadline | Wait for Portfolio to apply the first reported account |
 
+Live instrument replacements arrive through Native's typed `InstrumentSubscription`
+for the Predict venue. The client subscribes at start/connect and releases that
+subscription at stop/reset; it does not depend on LiveNode forwarding definitions.
+Both initial definitions and live replacements update the same signing metadata.
+Without a scheduled maintenance timer, live definitions also retire mirrors whose
+Native owners have been purged.
+Bounded instrument requests return current definitions without publishing live
+updates or registering live orderbook contexts.
+
 Market HTTP and nonce RPC run in separate branches of the metadata task. Up to
 four missing contracts are read concurrently; each has its own deadline and
 canonical-block check and publishes its cache slot independently. An invalidation

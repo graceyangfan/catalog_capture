@@ -7,7 +7,7 @@
 //! Confirmed facts reach Native independently of ancillary routing and recovery IO.
 use super::*;
 use nautilus_common::msgbus::{TypedHandler, switchboard};
-use nautilus_model::{enums::TimeInForce, events::OrderEventAny};
+use nautilus_model::{enums::TimeInForce, events::OrderEventAny, instruments::Instrument};
 
 #[tokio::test]
 async fn recorded_market_params_and_execution_survive_held_post_and_cash_refresh() {
@@ -261,7 +261,7 @@ async fn terminal_before_acceptance_and_after_instrument_expiry_does_not_wait_fo
         expired.expiration_ns = OBSERVED.into();
         let expired = InstrumentAny::BinaryOption(expired);
         cache.borrow_mut().add_instrument(expired.clone()).unwrap();
-        client.on_instrument(expired);
+        msgbus::publish_instrument(switchboard::get_instrument_topic(expired.id()), &expired);
         let callbacks = Rc::new(RefCell::new(Vec::new()));
         let handler = TypedHandler::from({
             let callbacks = callbacks.clone();

@@ -6,7 +6,7 @@
 # Lighter public mainnet recording requires no credentials.
 [runtime]
 capture_seconds = 0
-shutdown_timeout_secs = 20
+timeout_disconnection_secs = 20
 delay_post_stop_secs = 2
 node_name = "CAPTURE-PREDICT-LIGHTER-BINANCE-BTC-ETH-15M"
 

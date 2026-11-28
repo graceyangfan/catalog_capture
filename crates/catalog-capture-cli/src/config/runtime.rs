@@ -15,12 +15,13 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeConfig {
     /// Set to `0` to run until Ctrl+C or SIGTERM (unattended daemon mode).
     #[serde(default = "default_capture_seconds")]
     pub capture_seconds: u64,
-    #[serde(default = "default_shutdown_timeout_secs")]
-    pub shutdown_timeout_secs: u64,
+    #[serde(default = "default_timeout_disconnection_secs")]
+    pub timeout_disconnection_secs: u64,
     #[serde(default = "default_delay_post_stop_secs")]
     pub delay_post_stop_secs: u64,
     #[serde(default = "default_node_name")]
@@ -44,7 +45,7 @@ impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
             capture_seconds: default_capture_seconds(),
-            shutdown_timeout_secs: default_shutdown_timeout_secs(),
+            timeout_disconnection_secs: default_timeout_disconnection_secs(),
             delay_post_stop_secs: default_delay_post_stop_secs(),
             node_name: default_node_name(),
             online_option_metrics: OnlineOptionMetricsRuntimeConfig::default(),
@@ -169,7 +170,7 @@ const fn default_capture_seconds() -> u64 {
     30
 }
 
-const fn default_shutdown_timeout_secs() -> u64 {
+const fn default_timeout_disconnection_secs() -> u64 {
     10
 }
 

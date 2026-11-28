@@ -14,7 +14,7 @@
 
 //! Strategy price input and market preparation through the real execution entry.
 use nautilus_core::Params;
-use nautilus_model::events::OrderEventAny;
+use nautilus_model::{events::OrderEventAny, instruments::Instrument};
 
 use super::*;
 
@@ -301,7 +301,10 @@ async fn expired_instruments_are_not_prewarmed_and_stopped_load_cannot_repopulat
         .unwrap();
     let gate = Arc::new(tokio::sync::Notify::new());
     *server.state.market_gate.lock().unwrap() = Some(gate.clone());
-    client.on_instrument(definition);
+    nautilus_common::msgbus::publish_instrument(
+        nautilus_common::msgbus::switchboard::get_instrument_topic(definition.id()),
+        &definition,
+    );
     exit_orders::barrier("new definition starts background preparation", || {
         *server.state.market_requests.lock().unwrap() == 1
     })

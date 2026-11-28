@@ -297,8 +297,8 @@ async fn run_replay_with_latency(
             position_check_threshold_ms: 0,
             ..Default::default()
         })
-        .with_timeout_connection(3)
-        .with_timeout_portfolio(3)
+        .with_timeout_connection_secs(3)
+        .with_timeout_portfolio_secs(3)
         .with_delay_post_stop_secs(0)
         .with_timeout_disconnection_secs(2)
         .add_data_client(

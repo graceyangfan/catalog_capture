@@ -99,17 +99,11 @@ where
             .entry(partition_key.to_owned())
             .or_insert_with(|| (nautilus_core::UUID4::new().to_string(), 0));
         let mut metadata = params.schema.metadata().clone();
-        metadata.insert(crate::replay::WINDOW_ID_KEY.into(), window_id.clone());
+        metadata.insert(crate::replay::WINDOW_ID_KEY, window_id.clone());
+        metadata.insert(crate::replay::SEGMENT_INDEX_KEY, segment_index.to_string());
+        metadata.insert(crate::replay::CONTRACT_KEY, crate::replay::CONTRACT_VERSION);
         metadata.insert(
-            crate::replay::SEGMENT_INDEX_KEY.into(),
-            segment_index.to_string(),
-        );
-        metadata.insert(
-            crate::replay::CONTRACT_KEY.into(),
-            crate::replay::CONTRACT_VERSION.into(),
-        );
-        metadata.insert(
-            crate::replay::INITIALIZATION_ROWS_KEY.into(),
+            crate::replay::INITIALIZATION_ROWS_KEY,
             params.initialization_rows.to_string(),
         );
         let schema = Arc::new(params.schema.as_ref().clone().with_metadata(metadata));

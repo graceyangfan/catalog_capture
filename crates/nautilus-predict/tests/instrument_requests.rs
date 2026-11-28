@@ -101,6 +101,15 @@ fn request(instrument_id: InstrumentId) -> RequestInstrument {
 
 #[tokio::test(flavor = "current_thread")]
 async fn venue_request_preserves_correlation_and_does_not_require_preloading() {
+    assert_instrument_request(false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn bounded_request_only_responds_without_registering_live_context() {
+    assert_instrument_request(true).await;
+}
+
+async fn assert_instrument_request(bounded: bool) {
     let (config, server) = venue(Venue::default()).await;
     let (tx, mut rx) = mpsc::unbounded_channel();
     replace_data_event_sender(tx);
@@ -109,15 +118,17 @@ async fn venue_request_preserves_correlation_and_does_not_require_preloading() {
     let mut command = request(instrument(2));
     let params = Params::new([("force_instrument_update".into(), json!(true))].into());
     command.params = Some(params.clone());
-    command.start = Some("2020-01-01T00:00:00Z".parse().unwrap());
-    command.end = Some("2020-01-02T00:00:00Z".parse().unwrap());
+    command.start = bounded.then(|| "2020-01-01T00:00:00Z".parse().unwrap());
+    command.end = bounded.then(|| "2020-01-02T00:00:00Z".parse().unwrap());
     let correlation_id = command.request_id;
     client.request_instrument(command).unwrap();
     tokio::time::timeout(Duration::from_secs(3), async {
-        let Some(DataEvent::Data(Data::Instrument(definition))) = rx.recv().await else {
-            panic!("missing publication")
-        };
-        assert_eq!(definition.id(), instrument(2));
+        if !bounded {
+            let Some(DataEvent::Data(Data::Instrument(definition))) = rx.recv().await else {
+                panic!("missing publication")
+            };
+            assert_eq!(definition.id(), instrument(2));
+        }
         let Some(DataEvent::Response(DataResponse::Instrument(response))) = rx.recv().await else {
             panic!("missing correlated response")
         };
@@ -128,17 +139,17 @@ async fn venue_request_preserves_correlation_and_does_not_require_preloading() {
         assert_eq!(response.params, Some(params));
         assert_eq!(
             response.start,
-            Some(UnixNanos::from(1_577_836_800_000_000_000))
+            bounded.then(|| UnixNanos::from(1_577_836_800_000_000_000))
         );
         assert_eq!(
             response.end,
-            Some(UnixNanos::from(1_577_923_200_000_000_000))
+            bounded.then(|| UnixNanos::from(1_577_923_200_000_000_000))
         );
     })
     .await
     .unwrap();
-    client
-        .subscribe_book_depth(nautilus_common::messages::data::SubscribeBookDepth::new(
+    let subscription =
+        client.subscribe_book_depth(nautilus_common::messages::data::SubscribeBookDepth::new(
             instrument(2),
             nautilus_model::enums::BookType::L2_MBP,
             Some(ClientId::new("PREDICT")),
@@ -149,10 +160,12 @@ async fn venue_request_preserves_correlation_and_does_not_require_preloading() {
             false,
             None,
             None,
-        ))
-        .expect(
-            "requested instrument must register its native orderbook context before publication",
-        );
+        ));
+    assert_eq!(
+        subscription.is_ok(),
+        !bounded,
+        "only live requests register book context"
+    );
     client.disconnect().await.unwrap();
     assert!(
         rx.try_recv().is_err(),

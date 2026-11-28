@@ -53,8 +53,8 @@ pub fn build_node_with_engine_and_stop_delay(
         .with_name("PredictRustStrategyCalibration")
         // Tests select native reconciliation explicitly; current Predict reports require known ownership.
         .with_exec_engine_config(engine)
-        .with_timeout_connection(20)
-        .with_timeout_portfolio(20)
+        .with_timeout_connection_secs(20)
+        .with_timeout_portfolio_secs(20)
         .with_delay_post_stop_secs(delay_secs)
         .with_timeout_disconnection_secs(5)
         .add_data_client(

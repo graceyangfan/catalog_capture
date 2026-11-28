@@ -493,7 +493,7 @@ fn validate_book_checkpoints(
             .join(id.to_string())
             .join(file);
         let builder = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(path)?)?;
-        let metadata = builder.schema().metadata().clone();
+        let metadata = builder.schema().metadata().into();
         let mut rows = Vec::new();
         for batch in builder.build()? {
             rows.extend(OrderBookDelta::decode_typed_batch(&metadata, batch?)?);

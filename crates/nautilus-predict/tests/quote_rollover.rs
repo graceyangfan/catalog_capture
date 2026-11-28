@@ -385,7 +385,7 @@ async fn run_with_capture(
             emit_quotes_from_book: depth,
             ..Default::default()
         })
-        .with_timeout_connection(5)
+        .with_timeout_connection_secs(5)
         .with_delay_post_stop_secs(0)
         .with_exec_engine_config(LiveExecutionEngineConfig {
             reconciliation: false,

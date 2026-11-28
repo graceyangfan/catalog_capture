@@ -162,7 +162,8 @@ fn quantity_commission_arrow_roundtrip_retains_fee_without_info() {
         assert!(event.info.is_none());
         let batch =
             OrderFilled::encode_batch(&event.metadata(), std::slice::from_ref(&event)).unwrap();
-        let decoded = OrderFilled::decode_typed_batch(batch.schema().metadata(), batch).unwrap();
+        let decoded =
+            OrderFilled::decode_typed_batch(&batch.schema().metadata().into(), batch).unwrap();
         assert_eq!(decoded.as_slice(), std::slice::from_ref(&event));
         let position = Position::new_checked(
             &InstrumentAny::BinaryOption(instrument(1)),
@@ -176,7 +177,7 @@ fn quantity_commission_arrow_roundtrip_retains_fee_without_info() {
         )
         .unwrap();
         let restored = nautilus_model::events::PositionSnapshot::decode_typed_batch(
-            batch.schema().metadata(),
+            &batch.schema().metadata().into(),
             batch,
         )
         .unwrap();

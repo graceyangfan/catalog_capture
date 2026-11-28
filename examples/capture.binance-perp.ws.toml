@@ -4,7 +4,7 @@
 
 [runtime]
 capture_seconds = 60
-shutdown_timeout_secs = 10
+timeout_disconnection_secs = 10
 delay_post_stop_secs = 2
 node_name = "CATALOG-CAPTURE-BINANCE-PERP-WS"
 

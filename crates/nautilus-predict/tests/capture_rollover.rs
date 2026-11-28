@@ -262,7 +262,7 @@ async fn snapshot_compatibility_rolls_seals_reads_back_and_removes_recordings() 
     let mut node = LiveNode::builder(TraderId::new("CAPTURE-001"), Environment::Live)
         .unwrap()
         .with_name("PREDICT-LOCAL-ROLLOVER-PROBE")
-        .with_timeout_connection(5)
+        .with_timeout_connection_secs(5)
         .with_delay_post_stop_secs(
             profile["runtime"]["delay_post_stop_secs"]
                 .as_integer()

@@ -41,7 +41,7 @@ use nautilus_common::{
         GenerateOrderStatusReport, GenerateOrderStatusReports, GeneratePositionStatusReports,
         ModifyOrder, QueryAccount, QueryOrder, SubmitOrder, SubmitOrderList,
     },
-    msgbus::TypedHandler,
+    msgbus::{InstrumentSubscription, TypedHandler, switchboard::get_instruments_pattern},
 };
 use nautilus_core::{
     Params, UnixNanos,
@@ -102,6 +102,7 @@ pub struct PredictExecutionClient {
     orders: context::OrderSnapshots<VenueOrderId>,
     order_observer: Option<TypedHandler<OrderEventAny>>,
     account_observer: Option<TypedHandler<AccountState>>,
+    instrument_subscription: Option<InstrumentSubscription>,
     cleanup_cursor: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
     pending_cancels: orders::cancel::PendingCancels,
     deferred_cancels: orders::cancel::DeferredCancels,
@@ -207,6 +208,7 @@ impl PredictExecutionClient {
             orders: Default::default(),
             order_observer: None,
             account_observer: None,
+            instrument_subscription: None,
             cleanup_cursor: Default::default(),
             pending_cancels: Default::default(),
             deferred_cancels: Default::default(),
@@ -215,6 +217,45 @@ impl PredictExecutionClient {
             settlement_recovery: Default::default(),
             rest_order_ids: Default::default(),
         })
+    }
+
+    fn subscribe_instruments(&mut self) {
+        if self.instrument_subscription.is_some() {
+            return;
+        }
+        let metadata = Arc::clone(&self.metadata);
+        let account_sync = Arc::clone(&self.account_sync);
+        let venue = self.core.venue;
+        let prune = self.instrument_update_pruner();
+        self.instrument_subscription = Some(InstrumentSubscription::new(
+            get_instruments_pattern(venue),
+            TypedHandler::from(move |instrument: &InstrumentAny| {
+                if instrument.id().venue != venue {
+                    return;
+                }
+                prune();
+                Self::apply_instrument(&metadata, &account_sync, venue, instrument.clone());
+            }),
+        ));
+    }
+
+    fn apply_instrument(
+        metadata: &metadata::ExecutionMetadata,
+        account_sync: &account::AccountSync,
+        venue: Venue,
+        instrument: InstrumentAny,
+    ) {
+        if instrument.id().venue != venue {
+            return;
+        }
+        let mut sync = account_sync.state.lock().expect("account sync poisoned");
+        sync.resource_revision = sync.resource_revision.wrapping_add(1);
+        metadata
+            .instruments
+            .rcu(|map| metadata::upsert_instrument(map, instrument.clone()));
+        drop(sync);
+        account_sync.notify.notify_one();
+        metadata.notify.notify_one();
     }
 
     /// Supplies the core-thread Nautilus clock for account refresh and mirror maintenance.
@@ -340,20 +381,15 @@ impl ExecutionClient for PredictExecutionClient {
     fn on_instrument(&mut self, instrument: InstrumentAny) {
         if instrument.id().venue == self.core.venue {
             self.prune_mirrors_on_request();
-            let mut sync = self
-                .account_sync
-                .state
-                .lock()
-                .expect("account sync poisoned");
-            sync.resource_revision = sync.resource_revision.wrapping_add(1);
-            self.metadata
-                .instruments
-                .rcu(|map| metadata::upsert_instrument(map, instrument.clone()));
-            drop(sync);
-            self.account_sync.notify.notify_one();
-            self.metadata.notify.notify_one();
+            Self::apply_instrument(
+                &self.metadata,
+                &self.account_sync,
+                self.core.venue,
+                instrument,
+            );
         }
     }
+
     fn generate_position_status_reports_task(
         &self,
         cmd: &GeneratePositionStatusReports,

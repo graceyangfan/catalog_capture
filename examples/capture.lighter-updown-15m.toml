@@ -3,7 +3,7 @@
 # Market IDs, subscriptions and expiry rotation are managed automatically.
 [runtime]
 capture_seconds = 0
-shutdown_timeout_secs = 20
+timeout_disconnection_secs = 20
 node_name = "LIGHTER-UPDOWN-15M"
 
 [output]

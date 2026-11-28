@@ -152,8 +152,8 @@ fn node(private: &Server, public_port: u16, redis_port: u16, read_only: bool) ->
             position_check_interval_secs: None,
             ..Default::default()
         })
-        .with_timeout_connection(10)
-        .with_timeout_portfolio(10)
+        .with_timeout_connection_secs(10)
+        .with_timeout_portfolio_secs(10)
         .with_delay_post_stop_secs(0)
         .with_timeout_disconnection_secs(5)
         .add_data_client(

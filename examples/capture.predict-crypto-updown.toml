@@ -6,7 +6,7 @@
 
 [runtime]
 capture_seconds = 0
-shutdown_timeout_secs = 30
+timeout_disconnection_secs = 30
 delay_post_stop_secs = 2
 node_name = "CATALOG-CAPTURE-PREDICT-CRYPTO-UPDOWN"
 # Startup warning budget for partition buffers; not a process RSS limit.

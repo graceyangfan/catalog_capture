@@ -238,8 +238,8 @@ pub async fn run_capture_with_plan_and_reports(
     let mut builder = LiveNode::builder(trader_id, Environment::Live)?
         .with_name(config.runtime.node_name.as_str())
         .with_cache_config(cache_config)
-        .with_timeout_connection(60)
-        .with_delay_shutdown_secs(config.runtime.shutdown_timeout_secs)
+        .with_timeout_connection_secs(60)
+        .with_timeout_disconnection_secs(config.runtime.timeout_disconnection_secs)
         .with_delay_post_stop_secs(config.runtime.delay_post_stop_secs);
 
     for venue in &config.venues {
@@ -1112,8 +1112,8 @@ fn validate_runtime_switches(config: &EffectiveConfig) -> Result<()> {
         "runtime.pressure.max_data_queue_depth must be > 0"
     );
     ensure_positive_u64(
-        config.runtime.shutdown_timeout_secs,
-        "runtime.shutdown_timeout_secs must be > 0",
+        config.runtime.timeout_disconnection_secs,
+        "runtime.timeout_disconnection_secs must be > 0",
     )?;
     if config.runtime.online_option_metrics.enabled {
         ensure_positive_u64(
@@ -2064,7 +2064,7 @@ mod capture_quality_tests {
         };
         let mut runtime = crate::config::RuntimeConfig {
             capture_seconds: 0,
-            shutdown_timeout_secs: 1,
+            timeout_disconnection_secs: 1,
             delay_post_stop_secs: 1,
             ..Default::default()
         };

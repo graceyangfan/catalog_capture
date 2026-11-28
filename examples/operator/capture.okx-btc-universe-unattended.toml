@@ -2,7 +2,7 @@
 
 [runtime]
 capture_seconds = 0
-shutdown_timeout_secs = 30
+timeout_disconnection_secs = 30
 delay_post_stop_secs = 5
 node_name = "CATALOG-CAPTURE-OKX-BTC-UNIVERSE-UNATTENDED"
 

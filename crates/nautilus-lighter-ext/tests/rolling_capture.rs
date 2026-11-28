@@ -202,7 +202,7 @@ async fn expired_market_seals_without_settlement_successor_records_and_stale_res
     let mut node = LiveNode::builder(TraderId::new("CAPTURE-001"), Environment::Live)
         .unwrap()
         .with_name("LIGHTER-ROLL-TEST")
-        .with_timeout_connection(10)
+        .with_timeout_connection_secs(10)
         .with_delay_post_stop_secs(1)
         .add_data_client(
             Some("LIGHTER".into()),

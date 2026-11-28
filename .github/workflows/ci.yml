@@ -16,11 +16,12 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_FORK_AUTO_UPDATE: "0"
+  CARGO_BUILD_GC_ENABLED: "false"
   # Keep in sync with rust-toolchain.toml / workspace.package.rust-version
   RUSTUP_TOOLCHAIN: 1.100.0
   # Immutable project fork baseline, shared with bootstrap-deps.sh.
   NAUTILUS_TRADER_REPOSITORY: graceyangfan/nautilus_trader
-  NAUTILUS_TRADER_REF: 61383d1a2cb10eab907dbf441613c114dcf49468
+  NAUTILUS_TRADER_REF: 995d80b95bdee8cc133647f8ded08a5ba9a36a72
 
 jobs:
   pre-commit:
@@ -146,6 +147,7 @@ jobs:
           ./scripts/cargo.sh test -p nautilus-predict --features execution --lib --tests --locked -- --test-threads=1
           ./scripts/cargo.sh clippy -p nautilus-predict --features execution --all-targets --locked -- -D warnings
           ./scripts/cargo.sh check -p nautilus-predict --lib --no-default-features --features execution --locked
+          ./scripts/cargo.sh check -p catalog-capture-cli --no-default-features --features predict-execution --all-targets --locked
 
       - name: Build Predict API documentation
         working-directory: catalog_capture
@@ -229,7 +231,7 @@ jobs:
       - name: Install Native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y capnproto libssl-dev pkg-config lld
+          sudo apt-get install -y libssl-dev pkg-config lld
 
       - name: Cache Native build artifacts
         uses: actions/cache@v4

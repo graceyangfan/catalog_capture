@@ -44,10 +44,12 @@ impl PredictExecutionClient {
             .ok_or_else(|| anyhow::anyhow!("Nautilus execution event sender is not installed"))?;
         self.emitter.set_sender(sender);
         self.data_sender = nautilus_common::live::runner::try_get_data_event_sender();
+        self.subscribe_instruments();
         self.core.set_started();
         Ok(())
     }
     pub(super) fn stop_impl(&mut self) -> anyhow::Result<()> {
+        self.instrument_subscription.take();
         if self.core.is_connected()
             && !self
                 .account_orders
@@ -556,6 +558,7 @@ impl PredictExecutionClient {
         if !self.tasks.is_open() {
             self.tasks.start_generation()?;
         }
+        self.subscribe_instruments();
         let healthy = Arc::clone(&self.healthy);
         let setup_guard = TaskGroupGuard::new(&[&self.tasks], move || {
             healthy.store(false, Ordering::Release)

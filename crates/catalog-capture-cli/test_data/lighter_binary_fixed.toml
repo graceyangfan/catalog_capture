@@ -2,7 +2,7 @@
 # For recording, use examples/capture.lighter-updown-15m.toml.
 [runtime]
 capture_seconds = 60
-shutdown_timeout_secs = 15
+timeout_disconnection_secs = 15
 delay_post_stop_secs = 2
 node_name = "LIGHTER-BINARY-FIXED"
 

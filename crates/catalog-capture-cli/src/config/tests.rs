@@ -46,6 +46,45 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+#[test]
+fn runtime_uses_native_disconnection_timeout_and_rejects_removed_shutdown_timeout() {
+    let runtime: RuntimeConfig =
+        toml::from_str("timeout_disconnection_secs = 7\ndelay_post_stop_secs = 3").unwrap();
+    assert_eq!(runtime.timeout_disconnection_secs, 7);
+    assert_eq!(runtime.delay_post_stop_secs, 3);
+    let error = toml::from_str::<RuntimeConfig>("shutdown_timeout_secs = 7").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unknown field `shutdown_timeout_secs`")
+    );
+}
+
+#[test]
+fn all_example_runtime_settings_use_the_current_schema() {
+    let mut checked = 0;
+    for directory in ["examples", "examples/operator"] {
+        for entry in std::fs::read_dir(repo_root().join(directory)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "toml") {
+                continue;
+            }
+            let value: toml::Value =
+                toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            if let Some(runtime) = value.get("runtime") {
+                runtime
+                    .clone()
+                    .try_into::<RuntimeConfig>()
+                    .unwrap_or_else(|error| {
+                        panic!("invalid runtime in {}: {error}", path.display());
+                    });
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0);
+}
+
 #[cfg(feature = "venue-predict")]
 #[test]
 fn validate_runtime_accepts_market_scoped_predict_orderbook_snapshot() {

@@ -176,7 +176,7 @@ async fn fixed_market_records_and_reads_back_all_five_families() {
     let mut node = LiveNode::builder(TraderId::new("CAPTURE-001"), Environment::Live)
         .unwrap()
         .with_name("LIGHTER-FIXED-CATALOG-TEST")
-        .with_timeout_connection(10)
+        .with_timeout_connection_secs(10)
         .with_delay_post_stop_secs(1)
         .add_data_client(
             Some("LIGHTER".into()),

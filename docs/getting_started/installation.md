@@ -28,7 +28,7 @@ when you intentionally develop against a different Nautilus checkout.
 
 | Catalog Capture | Nautilus Trader ref |
 |-----------------|---------------------|
-| 0.1.x / main | `61383d1a2cb10eab907dbf441613c114dcf49468` |
+| 0.1.x / main | `995d80b95bdee8cc133647f8ded08a5ba9a36a72` |
 
 Fork repository: [graceyangfan/nautilus_trader](https://github.com/graceyangfan/nautilus_trader),
 branch `codex/quantity-commission-live`. CI checks out the immutable commit above.
@@ -40,7 +40,7 @@ select the same immutable project-fork commit. It merges official develop with
 inventory-unit commissions, exact gross execution quantities, unresolved command
 retention and terminal quantity normalization. Predict uses these Native APIs
 directly; an unmodified upstream checkout is not interchangeable.
-The current pin includes official develop `6702552d2e0653ced9581b0d86701594b165cbc0`
+The current pin includes official develop `22a2e15b69fffe9157e6e678499b176b8223212f`
 (NautilusTrader 0.69.0).
 Hyperliquid instrument-request completion and partial metadata refreshes use the
 official implementation; the fork no longer carries separate patches for them.
@@ -49,8 +49,11 @@ Binance book replay timestamp ordering also follows official develop.
 See [quantity commissions](../reference/quantity-commission.md) for supported
 account/fee semantics and [validation](../reference/predict-validation.md) for checks.
 
+Arrow and Parquet use 60.2.0; Native catalog queries use DataFusion 56.0.0.
 The current source API is required. Catalog queries use named builders in Rust
 and `query_quotes` / `query_trades` in Python; old API aliases are not provided.
+Runtime shutdown uses `timeout_disconnection_secs` and `delay_post_stop_secs`;
+the removed `shutdown_timeout_secs` field is rejected.
 Crypto option definitions must include separate strike, premium and settlement
 currencies. Use current-schema instrument definitions.
 

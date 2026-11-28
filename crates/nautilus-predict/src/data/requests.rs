@@ -36,9 +36,10 @@ impl PredictDataClient {
         );
         let instrument_id = request.single_instrument_id()?;
         let market_id = parse_market_id(&instrument_id)?;
-        if request.start.is_some() || request.end.is_some() {
+        let publish = request.start.is_none() && request.end.is_none();
+        if !publish {
             log::warn!(
-                "Predict supplies current instrument definitions only; request dates have no effect"
+                "Predict supplies current definitions only; bounded requests do not publish live updates"
             );
         }
         let http = self.provider.http_client().clone();
@@ -58,22 +59,24 @@ impl PredictDataClient {
                     let market = http.request_market(market_id).await?;
                     let (context, instruments) =
                         instruments_from_market(&market, clock.get_time_ns())?;
-                    if !registry
-                        .write()
-                        .expect("Predict registry lock poisoned")
-                        .register(generation, context, &instruments)
                     {
-                        anyhow::bail!("Predict instrument request belongs to a retired generation");
+                        let mut registry = registry.write().expect("Predict registry lock poisoned");
+                        anyhow::ensure!(
+                            registry.generation == generation,
+                            "Predict instrument request belongs to a retired generation"
+                        );
+                        if publish {
+                            registry.register(generation, context, &instruments);
+                        }
                     }
                     let instrument = instruments
                         .into_iter()
                         .find(|instrument| instrument.id() == instrument_id)
                         .context("Predict market lacks the requested outcome instrument")?;
-                    // Definition publication updates other venue clients; the separate response
-                    // completes the initiating actor's request, as in Polymarket.
-                    sender.send(DataEvent::Data(Data::Instrument(Box::new(
-                        instrument.clone(),
-                    ))))?;
+                    // Match Native live definition ownership: bounded requests only respond.
+                    if publish {
+                        sender.send(DataEvent::Data(Data::Instrument(Box::new(instrument.clone()))))?;
+                    }
                     sender.send(DataEvent::Response(DataResponse::Instrument(Box::new(
                         InstrumentResponse::new(
                             request.request_id,

@@ -94,7 +94,7 @@ where
     let mut indices: HashMap<String, (usize, u64)> = HashMap::new();
     for (id, ordinal, path) in segments {
         let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?;
-        let metadata = builder.schema().metadata().clone();
+        let metadata: HashMap<String, String> = builder.schema().metadata().into();
         let initialization_rows: usize = metadata
             .get(INITIALIZATION_ROWS_KEY)
             .map_or(Ok(0), |n| n.parse())?;

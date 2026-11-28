@@ -36,8 +36,8 @@ thread_local! {
     static INSTRUMENT_OWNER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// Core-thread view shared by request boundaries and the Native timer.
-// It owns no trading state and is released when that timer generation is stopped.
+// Core-thread view shared by requests, live instrument updates and the Native timer.
+// It owns no trading state; generation-bound handlers release their copy at stop.
 struct MirrorCleanup {
     core: nautilus_live::ExecutionClientCore,
     account_orders: context::OrderSnapshots<nautilus_model::identifiers::ClientOrderId>,
@@ -147,6 +147,20 @@ impl PredictExecutionClient {
         // in manual mode, including clients without an installed Native clock.
         if !scheduled {
             self.prune_mirrors();
+        }
+    }
+
+    pub(super) fn instrument_update_pruner(&self) -> impl Fn() + use<> {
+        let mirrors = self.mirror_cleanup();
+        let clock = self.maintenance_clock.clone();
+        let timer = format!("predict-execution-maintenance-{}", self.core.client_id);
+        move || {
+            let scheduled = clock
+                .as_ref()
+                .is_some_and(|clock| clock.borrow().timer_exists(&timer.as_str().into()));
+            if !scheduled {
+                mirrors.prune();
+            }
         }
     }
 

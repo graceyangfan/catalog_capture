@@ -105,7 +105,7 @@ async fn mainnet_fixed_market_catalog_readback() {
     let mut node = LiveNode::builder(TraderId::new("CAPTURE-001"), Environment::Live)
         .unwrap()
         .with_name("LIGHTER-BINARY-MAINNET-READBACK")
-        .with_timeout_connection(30)
+        .with_timeout_connection_secs(30)
         .with_delay_post_stop_secs(2)
         .add_data_client(
             Some("LIGHTER".into()),
