@@ -59,11 +59,11 @@ currencies. Use current-schema instrument definitions.
 
 ## Toolchain
 
-Rust **1.100.0** (`rust-toolchain.toml`):
+Rust **1.100.1** (`rust-toolchain.toml`):
 
 ```bash
-rustup toolchain install 1.100.0
-rustup component add rustfmt clippy llvm-tools --toolchain 1.100.0
+rustup toolchain install 1.100.1
+rustup component add rustfmt clippy llvm-tools --toolchain 1.100.1
 ```
 
 ## Project Cargo

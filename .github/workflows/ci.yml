@@ -18,7 +18,7 @@ env:
   CARGO_FORK_AUTO_UPDATE: "0"
   CARGO_BUILD_GC_ENABLED: "false"
   # Keep in sync with rust-toolchain.toml / workspace.package.rust-version
-  RUSTUP_TOOLCHAIN: 1.100.0
+  RUSTUP_TOOLCHAIN: 1.100.1
   # Immutable project fork baseline, shared with bootstrap-deps.sh.
   NAUTILUS_TRADER_REPOSITORY: graceyangfan/nautilus_trader
   NAUTILUS_TRADER_REF: 995d80b95bdee8cc133647f8ded08a5ba9a36a72
@@ -44,7 +44,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           components: rustfmt, clippy
 
       - name: Install project Cargo
@@ -106,7 +106,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           components: rustfmt, clippy
 
       - name: Install project Cargo
@@ -182,7 +182,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
 
       - name: Install project Cargo
         working-directory: catalog_capture
@@ -226,7 +226,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
 
       - name: Install Native build dependencies
         run: |
@@ -240,7 +240,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             nautilus_trader_quantity_commission/target
-          key: native-${{ runner.os }}-${{ runner.arch }}-rust1.100.0-cp313-${{ env.NAUTILUS_TRADER_REF }}-${{ hashFiles('nautilus_trader_quantity_commission/Cargo.lock', 'nautilus_trader_quantity_commission/python/pyproject.toml') }}
+          key: native-${{ runner.os }}-${{ runner.arch }}-rust1.100.1-cp313-${{ env.NAUTILUS_TRADER_REF }}-${{ hashFiles('nautilus_trader_quantity_commission/Cargo.lock', 'nautilus_trader_quantity_commission/python/pyproject.toml') }}
 
       - name: Build pinned Native Python extension
         working-directory: nautilus_trader_quantity_commission/python

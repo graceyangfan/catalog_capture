@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG=""
 CATALOG_URI=""
 CARGO="$ROOT/scripts/cargo.sh"
-TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.100.0}"
+TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.100.1}"
 
 usage() {
   cat << 'EOF'
