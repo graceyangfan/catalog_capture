@@ -1336,9 +1336,9 @@ dependencies = [
 
 [[package]]
 name = "blake3"
-version = "1.8.7"
+version = "1.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d9e454fc11f76977dc803893aff6304ed33d6a26efae8696573bea74baa27ae"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
 dependencies = [
  "arrayvec",
  "cc",
@@ -1529,6 +1529,7 @@ dependencies = [
  "nautilus-common",
  "nautilus-core",
  "nautilus-deribit",
+ "nautilus-eqn",
  "nautilus-extended",
  "nautilus-hyperliquid",
  "nautilus-lighter",
@@ -1893,9 +1894,12 @@ dependencies = [
 
 [[package]]
 name = "constant_time_eq"
-version = "0.4.2"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "convert_case"
@@ -4236,7 +4240,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-analysis"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4249,7 +4253,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-backtest"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4279,7 +4283,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-binance"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4365,7 +4369,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-bybit"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4405,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-common"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4437,7 +4441,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-core"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4459,7 +4463,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-cryptography"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "log",
  "rustls",
@@ -4468,7 +4472,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-data"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4489,7 +4493,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-deribit"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4524,8 +4528,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "nautilus-eqn"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow",
+ "async-trait",
+ "catalog-capture-core",
+ "catalog-capture-runtime-adapter",
+ "futures-util",
+ "log",
+ "nautilus-common",
+ "nautilus-core",
+ "nautilus-live",
+ "nautilus-model",
+ "nautilus-network",
+ "nautilus-persistence",
+ "nautilus-serialization",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
 name = "nautilus-execution"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4574,7 +4603,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-hyperliquid"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "alloy",
@@ -4616,7 +4645,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-infrastructure"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4645,7 +4674,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-lighter"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4713,7 +4742,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-live"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4745,7 +4774,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-macros"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4754,7 +4783,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-model"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "alloy-primitives",
@@ -4786,7 +4815,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-network"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4832,7 +4861,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-okx"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4870,7 +4899,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-persistence"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -4899,7 +4928,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-polymarket"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "alloy",
@@ -4942,7 +4971,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-portfolio"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -5003,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-risk"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "bon",
@@ -5022,7 +5051,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-serialization"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "anyhow",
  "arrow",
@@ -5040,7 +5069,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-system"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -5065,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-testkit"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",
@@ -5088,7 +5117,7 @@ dependencies = [
 
 [[package]]
 name = "nautilus-trading"
-version = "0.69.0"
+version = "0.70.0"
 dependencies = [
  "ahash",
  "anyhow",

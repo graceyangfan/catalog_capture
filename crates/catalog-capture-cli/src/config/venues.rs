@@ -104,6 +104,8 @@ pub enum VenueRuntimeConfig {
         id: String,
         environment: ExtendedEnvironment,
     },
+    #[cfg(feature = "venue-eqn")]
+    Eqn { id: String },
     #[cfg(feature = "venue-bullet")]
     Bullet {
         id: String,
@@ -141,6 +143,8 @@ impl VenueRuntimeConfig {
             Self::Lighter { id, .. } => id,
             #[cfg(feature = "venue-extended")]
             Self::Extended { id, .. } => id,
+            #[cfg(feature = "venue-eqn")]
+            Self::Eqn { id } => id,
             #[cfg(feature = "venue-bullet")]
             Self::Bullet { id, .. } => id,
             #[cfg(feature = "venue-bitfinex")]
@@ -319,6 +323,20 @@ pub(crate) fn parse_venue(venue: VenueConfig) -> Result<VenueRuntimeConfig> {
                 venue_feature_required("extended", "venue-extended")
             }
         }
+        "eqn" => {
+            #[cfg(feature = "venue-eqn")]
+            {
+                anyhow::ensure!(
+                    matches!(venue.environment.as_str(), "mainnet" | "live"),
+                    "EQN requires live environment"
+                );
+                Ok(VenueRuntimeConfig::Eqn { id: venue.id })
+            }
+            #[cfg(not(feature = "venue-eqn"))]
+            {
+                venue_feature_required("eqn", "venue-eqn")
+            }
+        }
         "bullet" => {
             #[cfg(feature = "venue-bullet")]
             {
@@ -380,7 +398,7 @@ pub(crate) fn parse_venue(venue: VenueConfig) -> Result<VenueRuntimeConfig> {
             }
         }
         other => bail!(
-            "unsupported venue kind {other}; known kinds: binance_futures, binance_spot, deribit, bybit, hyperliquid, lighter, lighter_binary, extended, bullet, okx, predict \
+            "unsupported venue kind {other}; known kinds: binance_futures, binance_spot, deribit, bybit, hyperliquid, lighter, lighter_binary, extended, bullet, eqn, okx, predict \
              (enabled at build time via cargo features venue-* / all-venues)"
         ),
     }

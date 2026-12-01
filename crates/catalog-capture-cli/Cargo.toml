@@ -19,6 +19,7 @@ all-venues = [
   "venue-lighter",
   "venue-lighter-ext",
   "venue-extended",
+  "venue-eqn",
   "venue-bullet",
   "venue-bitfinex",
   "venue-predict",
@@ -32,6 +33,7 @@ venue-hyperliquid = ["dep:nautilus-hyperliquid"]
 venue-lighter = ["dep:nautilus-lighter"]
 venue-lighter-ext = ["venue-lighter", "dep:nautilus-lighter-ext"]
 venue-extended = ["dep:nautilus-extended"]
+venue-eqn = ["dep:nautilus-eqn"]
 venue-bullet = ["dep:nautilus-bullet"]
 venue-bitfinex = ["dep:nautilus-bitfinex"]
 venue-predict = ["dep:nautilus-predict"]
@@ -59,6 +61,7 @@ nautilus-hyperliquid = { workspace = true, optional = true }
 nautilus-lighter = { workspace = true, optional = true }
 nautilus-lighter-ext = { workspace = true, optional = true }
 nautilus-extended = { workspace = true, optional = true }
+nautilus-eqn = { workspace = true, optional = true }
 nautilus-bullet = { workspace = true, optional = true }
 nautilus-bitfinex = { workspace = true, optional = true }
 nautilus-okx = { workspace = true, optional = true }

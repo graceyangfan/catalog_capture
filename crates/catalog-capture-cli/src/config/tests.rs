@@ -2292,3 +2292,38 @@ fn example_bullet_funding_profile_resolves_exact_request_and_metadata_owner() {
         assert!(resolve_config(loaded).is_err(), "{kind}");
     }
 }
+
+#[cfg(feature = "venue-eqn")]
+#[test]
+fn eqn_example_routes_custom_client_and_rejects_ambiguous_or_invalid_selectors() {
+    let source = include_str!("../../../../examples/capture.eqn-news.toml");
+    let load = || toml::from_str::<CliConfigFile>(source).unwrap();
+    let validate = |file| resolve_config(file).and_then(|effective| validate_runtime(&effective));
+    let mut file = load();
+    file.venues[0].id = "eqn_main".into();
+    let effective = resolve_config(file).unwrap();
+    validate_runtime(&effective).unwrap();
+    assert!(matches!(&effective.venues[0], VenueRuntimeConfig::Eqn { id } if id == "eqn_main"));
+    assert_eq!(
+        effective.plan.custom_data[0].data_type.identifier(),
+        Some("EQN")
+    );
+    let mut duplicate = load();
+    let mut other = duplicate.venues[0].clone();
+    other.id = "eqn_other".into();
+    duplicate.venues.push(other);
+    assert!(validate(duplicate).is_err());
+    for identifier in [None, Some("eqn_main".into())] {
+        let mut invalid = load();
+        invalid.capture.custom_data[0].identifier = identifier;
+        assert!(validate(invalid).is_err());
+    }
+    let mut invalid = load();
+    invalid.capture.custom_data[0]
+        .metadata
+        .insert("channel".into(), "main".into());
+    assert!(validate(invalid).is_err());
+    let mut invalid = load();
+    invalid.venues[0].environment = "testnet".into();
+    assert!(validate(invalid).is_err());
+}

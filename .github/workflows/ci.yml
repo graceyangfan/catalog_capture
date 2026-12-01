@@ -21,7 +21,7 @@ env:
   RUSTUP_TOOLCHAIN: 1.100.1
   # Immutable project fork baseline, shared with bootstrap-deps.sh.
   NAUTILUS_TRADER_REPOSITORY: graceyangfan/nautilus_trader
-  NAUTILUS_TRADER_REF: 995d80b95bdee8cc133647f8ded08a5ba9a36a72
+  NAUTILUS_TRADER_REF: 6187948e949aafc2b4415319cdd01d81d8bff3ef
 
 jobs:
   pre-commit:
@@ -128,6 +128,14 @@ jobs:
       - name: Run unit tests (default features)
         working-directory: catalog_capture
         run: ./scripts/cargo.sh test --workspace --lib --bins --locked
+
+      - name: Test EQN WebSocket catalog capture
+        working-directory: catalog_capture
+        run: ./scripts/cargo.sh test -p nautilus-eqn --tests --locked
+
+      - name: Check slim EQN CLI
+        working-directory: catalog_capture
+        run: ./scripts/cargo.sh check -p catalog-capture-cli --no-default-features --features venue-eqn --locked
 
       - name: Run Lighter extension offline integration tests
         working-directory: catalog_capture

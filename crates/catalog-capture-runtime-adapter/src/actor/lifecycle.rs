@@ -57,6 +57,7 @@ impl CatalogCaptureActor {
         data_type: &nautilus_model::data::DataType,
     ) -> Option<ClientId> {
         match data_type.type_name() {
+            "EqnNewsItem" => self.eqn_client_id,
             "BinanceFuturesLiquidation" | "BinanceFuturesTicker" => self.binance_futures_client_id,
             _ => custom_data_client_id(data_type).map(ClientId::from),
         }
@@ -402,7 +403,7 @@ impl CatalogCaptureActor {
         for spec in &plan.custom_data {
             self.unsubscribe_data(
                 spec.data_type.clone(),
-                custom_data_client_id(&spec.data_type).map(ClientId::from),
+                self.custom_data_client_id(&spec.data_type),
                 None,
             );
         }

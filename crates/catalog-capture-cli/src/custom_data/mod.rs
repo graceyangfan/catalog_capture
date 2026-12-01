@@ -49,6 +49,8 @@ pub enum CustomDataChannel {
 /// Venue class required in `[[venues]]` for a known custom type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustomDataVenue {
+    #[cfg(feature = "venue-eqn")]
+    Eqn,
     #[cfg(feature = "venue-bullet")]
     Bullet,
     #[cfg(feature = "venue-lighter-ext")]
@@ -69,6 +71,8 @@ pub enum CustomDataVenue {
 /// variant, with a fixed channel and venue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KnownCustomDataType {
+    #[cfg(feature = "venue-eqn")]
+    EqnNewsItem,
     #[cfg(feature = "venue-bullet")]
     BulletFundingEstimate,
     #[cfg(feature = "venue-lighter-ext")]
@@ -94,6 +98,8 @@ pub enum KnownCustomDataType {
 impl KnownCustomDataType {
     pub const fn type_name(self) -> &'static str {
         match self {
+            #[cfg(feature = "venue-eqn")]
+            Self::EqnNewsItem => nautilus_eqn::TYPE_NAME,
             #[cfg(feature = "venue-bullet")]
             Self::BulletFundingEstimate => "BulletFundingEstimate",
             #[cfg(feature = "venue-lighter-ext")]
@@ -119,6 +125,8 @@ impl KnownCustomDataType {
 
     pub const fn channel(self) -> CustomDataChannel {
         match self {
+            #[cfg(feature = "venue-eqn")]
+            Self::EqnNewsItem => CustomDataChannel::Subscribe,
             #[cfg(feature = "venue-bullet")]
             Self::BulletFundingEstimate => CustomDataChannel::Request,
             #[cfg(feature = "venue-lighter-ext")]
@@ -144,6 +152,8 @@ impl KnownCustomDataType {
 
     pub const fn venue(self) -> CustomDataVenue {
         match self {
+            #[cfg(feature = "venue-eqn")]
+            Self::EqnNewsItem => CustomDataVenue::Eqn,
             #[cfg(feature = "venue-bullet")]
             Self::BulletFundingEstimate => CustomDataVenue::Bullet,
             #[cfg(feature = "venue-binance")]
@@ -180,6 +190,8 @@ impl KnownCustomDataType {
 
 /// All known types enabled in this build (order is stable for error messages).
 pub const ALL: &[KnownCustomDataType] = &[
+    #[cfg(feature = "venue-eqn")]
+    KnownCustomDataType::EqnNewsItem,
     #[cfg(feature = "venue-bullet")]
     KnownCustomDataType::BulletFundingEstimate,
     #[cfg(feature = "venue-lighter-ext")]
@@ -238,6 +250,8 @@ pub(crate) fn require_venue(
 
 fn venue_matches(venue: &VenueRuntimeConfig, requirement: CustomDataVenue) -> bool {
     match (requirement, venue) {
+        #[cfg(feature = "venue-eqn")]
+        (CustomDataVenue::Eqn, VenueRuntimeConfig::Eqn { .. }) => true,
         #[cfg(feature = "venue-bullet")]
         (CustomDataVenue::Bullet, VenueRuntimeConfig::Bullet { .. }) => true,
         #[cfg(feature = "venue-lighter-ext")]

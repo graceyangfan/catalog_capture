@@ -501,6 +501,14 @@ pub async fn run_capture_with_plan_and_reports(
                     }),
                 )?;
             }
+            #[cfg(feature = "venue-eqn")]
+            VenueRuntimeConfig::Eqn { id } => {
+                builder = builder.add_data_client(
+                    Some(id.clone()),
+                    Box::new(nautilus_eqn::EqnDataClientFactory),
+                    Box::new(nautilus_eqn::EqnDataClientConfig::default()),
+                )?;
+            }
             #[cfg(feature = "venue-bullet")]
             VenueRuntimeConfig::Bullet { id, environment } => {
                 let load_ids = plan_instrument_ids(&plan)
@@ -902,6 +910,8 @@ fn venue_kind_label(venue: &VenueRuntimeConfig) -> &'static str {
         VenueRuntimeConfig::LighterBinary { .. } => "lighter_binary",
         #[cfg(feature = "venue-extended")]
         VenueRuntimeConfig::Extended { .. } => "extended",
+        #[cfg(feature = "venue-eqn")]
+        VenueRuntimeConfig::Eqn { .. } => "eqn",
         #[cfg(feature = "venue-bullet")]
         VenueRuntimeConfig::Bullet { .. } => "bullet",
         #[cfg(feature = "venue-bitfinex")]
@@ -1036,6 +1046,16 @@ fn build_capture_actor_config(
         matched_sports_inbox: None,
         binance_client_routes,
         binance_futures_client_id,
+        #[cfg(feature = "venue-eqn")]
+        eqn_client_id: config.venues.iter().find_map(|venue| match venue {
+            VenueRuntimeConfig::Eqn { id } => {
+                Some(nautilus_model::identifiers::ClientId::from(id.as_str()))
+            }
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }),
+        #[cfg(not(feature = "venue-eqn"))]
+        eqn_client_id: None,
         metrics_snapshot,
         metrics_refresh_interval_secs,
     })

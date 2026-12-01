@@ -48,6 +48,8 @@ pub fn register_request_types(requests: &[CustomDataRequestCaptureSpec]) {
 impl KnownCustomDataType {
     fn register(self) {
         match self {
+            #[cfg(feature = "venue-eqn")]
+            Self::EqnNewsItem => nautilus_eqn::register_custom_data(),
             #[cfg(feature = "venue-bullet")]
             Self::BulletFundingEstimate => nautilus_bullet::funding::register_bullet_custom_data(),
             #[cfg(feature = "venue-lighter-ext")]

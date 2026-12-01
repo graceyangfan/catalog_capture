@@ -105,6 +105,8 @@ pub struct CatalogCaptureActorConfig {
     /// Futures custom-data types have no `InstrumentId`, but still need the
     /// configured client when Spot and Futures share the `BINANCE` venue.
     pub binance_futures_client_id: Option<ClientId>,
+    /// Client configured for the instrument-independent EQN main feed.
+    pub eqn_client_id: Option<ClientId>,
     pub metrics_snapshot: Option<Arc<RwLock<CaptureMetricsSnapshot>>>,
     pub metrics_refresh_interval_secs: Option<u64>,
 }
@@ -125,6 +127,7 @@ impl CatalogCaptureActorConfig {
             matched_sports_inbox: None,
             binance_client_routes: BTreeMap::new(),
             binance_futures_client_id: None,
+            eqn_client_id: None,
             metrics_snapshot: None,
             metrics_refresh_interval_secs: None,
         }
@@ -192,6 +195,7 @@ pub struct CatalogCaptureActor {
     book_delta_failure_cursor: u64,
     binance_client_routes: BTreeMap<InstrumentId, ClientId>,
     binance_futures_client_id: Option<ClientId>,
+    eqn_client_id: Option<ClientId>,
     online_option_metrics: Option<OnlineOptionMetricsObserver>,
     dynamic_option_universe: Option<DynamicOptionUniverseManager>,
     dynamic_hip4_universe: Option<DynamicHip4UniverseManager>,
@@ -504,6 +508,7 @@ impl CatalogCaptureActor {
             predict_native_subscriptions: BTreeMap::new(),
             binance_client_routes: config.binance_client_routes,
             binance_futures_client_id: config.binance_futures_client_id,
+            eqn_client_id: config.eqn_client_id,
             online_option_metrics: config
                 .online_option_metrics
                 .map(OnlineOptionMetricsObserver::new),

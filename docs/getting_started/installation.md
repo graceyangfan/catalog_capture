@@ -28,7 +28,7 @@ when you intentionally develop against a different Nautilus checkout.
 
 | Catalog Capture | Nautilus Trader ref |
 |-----------------|---------------------|
-| 0.1.x / main | `995d80b95bdee8cc133647f8ded08a5ba9a36a72` |
+| 0.1.x / main | `6187948e949aafc2b4415319cdd01d81d8bff3ef` |
 
 Fork repository: [graceyangfan/nautilus_trader](https://github.com/graceyangfan/nautilus_trader),
 branch `codex/quantity-commission-live`. CI checks out the immutable commit above.
@@ -40,8 +40,8 @@ select the same immutable project-fork commit. It merges official develop with
 inventory-unit commissions, exact gross execution quantities, unresolved command
 retention and terminal quantity normalization. Predict uses these Native APIs
 directly; an unmodified upstream checkout is not interchangeable.
-The current pin includes official develop `22a2e15b69fffe9157e6e678499b176b8223212f`
-(NautilusTrader 0.69.0).
+The current pin includes official develop `db3fc18afd9cf988074463cdfb58aca12f3db44f`
+(NautilusTrader 0.70.0).
 Hyperliquid instrument-request completion and partial metadata refreshes use the
 official implementation; the fork no longer carries separate patches for them.
 Binance book replay timestamp ordering also follows official develop.

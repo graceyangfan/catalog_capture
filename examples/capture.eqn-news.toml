@@ -1,0 +1,14 @@
+[runtime]
+capture_seconds = 0
+node_name = "CATALOG-CAPTURE-EQN"
+
+[output]
+catalog_uri = "file://./data/eqn-news"
+
+[[venues]]
+kind = "eqn"
+id = "EQN"
+
+[[capture.custom_data]]
+type_name = "EqnNewsItem"
+identifier = "EQN"

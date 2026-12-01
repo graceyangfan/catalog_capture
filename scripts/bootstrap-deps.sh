@@ -4,7 +4,7 @@
 #
 #  Policy:
 #    1. Prefer an existing local checkout (NAUTILUS_TRADER_PATH or ../nautilus_trader_quantity_commission).
-#    2. If missing, clone https://github.com/graceyangfan/nautilus_trader (default: develop).
+#    2. If missing, clone https://github.com/graceyangfan/nautilus_trader (default: codex/quantity-commission-live).
 #
 #  Cargo.toml path deps always expect ../nautilus_trader_quantity_commission relative to this repo. If you point
 #  NAUTILUS_TRADER_PATH elsewhere, this script creates/updates a sibling symlink so builds work.
@@ -21,10 +21,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SIBLING_PATH="$(cd "${REPO_ROOT}/.." && pwd)/nautilus_trader_quantity_commission"
 
 UPSTREAM_URL="${NAUTILUS_TRADER_URL:-https://github.com/graceyangfan/nautilus_trader.git}"
-CLONE_BRANCH="${NAUTILUS_TRADER_BRANCH:-develop}"
+CLONE_BRANCH="${NAUTILUS_TRADER_BRANCH:-codex/quantity-commission-live}"
 
 # Keep default pin in sync with .github/workflows/ci.yml (NAUTILUS_TRADER_REF).
-CI_PIN_DEFAULT="995d80b95bdee8cc133647f8ded08a5ba9a36a72"
+CI_PIN_DEFAULT="6187948e949aafc2b4415319cdd01d81d8bff3ef"
 NAUTILUS_TRADER_REF="${NAUTILUS_TRADER_REF:-${CI_PIN_DEFAULT}}"
 
 PIN_CI=0
@@ -35,7 +35,7 @@ usage() {
   cat << 'EOF'
 bootstrap-deps.sh — prepare sibling nautilus_trader for catalog-capture builds
 
-  Prefer local checkout; clone upstream develop only when missing.
+  Prefer local checkout; clone the quantity commission branch only when missing.
 
 Options:
   --pin-ci       Checkout NAUTILUS_TRADER_REF (default: CI pin) after resolve
@@ -47,7 +47,7 @@ Options:
 Environment:
   NAUTILUS_TRADER_PATH    Existing checkout to use (symlink to sibling if needed)
   NAUTILUS_TRADER_URL     Clone URL (default: graceyangfan/nautilus_trader)
-  NAUTILUS_TRADER_BRANCH  Branch when cloning (default: develop)
+  NAUTILUS_TRADER_BRANCH  Branch when cloning (default: codex/quantity-commission-live)
   NAUTILUS_TRADER_REF     Git rev for --pin-ci (default: CI pin)
 EOF
 }

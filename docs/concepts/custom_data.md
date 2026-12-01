@@ -55,3 +55,21 @@ against a local synthetic exchange response, then the actor response lifecycle,
 segment sealing and Native catalog readback. They verify both symbols, exact
 quantities and timestamps, and late-response isolation; they do not establish
 mainnet availability.
+
+## Equation News main feed
+
+Run `catalog-capture-cli run --config examples/capture.eqn-news.toml` with the
+`venue-eqn` feature (included by default). The profile runs until stopped.
+`EqnNewsItem` subscribes to the public main feed and records each observed
+headline under `data/custom/EqnNewsItem/EQN/`. The configured EQN client ID
+routes the subscription. Use identifier `EQN` with no metadata.
+`ts_event` is the upstream Unix push time in seconds converted to nanoseconds.
+`ts_init` is the local frame receive time. Headlines in the same second are
+preserved, including empty coin lists and nullable source URLs. Offline Rust
+readers call `nautilus_eqn::register_custom_data()` before a dynamic catalog query.
+
+The client uses Native WebSocket heartbeats, connection-state reporting and
+recovery; explicit disconnect/reconnect preserves active subscription intent.
+Stopping a client retires delivery before a new session can subscribe.
+Downtime leaves a gap. The public WebSocket only carries main-feed pushes and
+has no history or upstream story ID. See the [Equation News protocol](https://eqn.news/api-docs).

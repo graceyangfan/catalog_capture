@@ -71,6 +71,19 @@ pub fn validate_request_data_type(
 impl KnownCustomDataType {
     fn validate_payload(self, data_type: &DataType, venues: &[VenueRuntimeConfig]) -> Result<()> {
         match self {
+            #[cfg(feature = "venue-eqn")]
+            Self::EqnNewsItem => {
+                nautilus_eqn::validate_data_type(data_type)?;
+                anyhow::ensure!(
+                    venues
+                        .iter()
+                        .filter(|v| matches!(v, VenueRuntimeConfig::Eqn { .. }))
+                        .count()
+                        == 1,
+                    "EqnNewsItem requires exactly one EQN client"
+                );
+                Ok(())
+            }
             #[cfg(feature = "venue-bullet")]
             Self::BulletFundingEstimate => {
                 nautilus_bullet::funding::estimate_instrument(data_type)?;

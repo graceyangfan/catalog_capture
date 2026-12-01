@@ -33,6 +33,8 @@ venues → catalog-capture-cli + TOML
   [nautilus-lighter-ext](crates/nautilus-lighter-ext/README.md) (`venue-lighter-ext`);
   [operator guide](docs/how_to/lighter-binary-capture.md) and
   [rolling profile](examples/capture.lighter-updown-15m.toml)
+- **EQN news** — public main-feed WebSocket custom data (`venue-eqn`);
+  [example](examples/capture.eqn-news.toml) and [data contract](docs/concepts/custom_data.md)
 - **Dynamic products** — option universes, Hyperliquid HIP-4, and Predict
   crypto Up/Down selectors discover and rotate instruments without restarting
 - **Order book checkpoints** — managed Nautilus books checkpointed hourly and at
