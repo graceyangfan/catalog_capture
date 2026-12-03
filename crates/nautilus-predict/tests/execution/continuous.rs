@@ -391,13 +391,14 @@ async fn run_market_data(
     held_report: bool,
 ) -> Value {
     assert!(!held_refresh || !taker);
+    // This replay subscribes by ID. Keep its five-minute market open for the full run.
     let HostFixture {
         backing,
         public,
         config: profile,
         task,
         ..
-    } = fixture(true, rounds + 1).await;
+    } = fixture_with_market(true, rounds + 1, definition(60)).await;
     let report_gate = Arc::new(tokio::sync::Notify::new());
     if held_report {
         *backing.state.match_gate.lock().unwrap() = Some(report_gate.clone());

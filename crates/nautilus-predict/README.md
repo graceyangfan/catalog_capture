@@ -76,12 +76,15 @@ explicitly denied. See the [quote BUY contract](../../docs/predict-execution-ada
 
 Early settlement Submitted/Confirmed/Failed uses account/strategy-scoped
 PredictSettlementUpdate CustomData. Only confirmed fills update Native economic
-state. See the [execution contract](../../docs/predict-execution-adapter-design.md#wallet-feedback-and-settlement)
+state. Multiple same-price Submitted notices may precede one aggregate Success
+for the same order and settlement ID. See the [execution contract](../../docs/predict-execution-adapter-design.md#wallet-feedback-and-settlement)
 for callback identity, fee accounting and cancel/fill ordering.
 
-Rejected wallet settlements recover through standard `QueryOrder` reports, including
-locally canceled orders. Recovery runs asynchronously with bounded concurrency and
-retries; it does not delay wallet feedback or ordinary queries. Automatic recovery
+Wallet resubscription queues standard `QueryOrder` reports for signed active
+orders, orders canceled during the gap, and outstanding settlement notices on
+closed orders. A conflicting wallet settlement uses the same recovery path.
+Order status and market match history are read asynchronously with bounded
+concurrency and retries. Automatic recovery
 requires the Native clock supplied by the standard factory. See the
 [settlement recovery contract](../../docs/predict-execution-adapter-design.md#wallet-feedback-and-settlement)
 for limits and custom-host requirements.

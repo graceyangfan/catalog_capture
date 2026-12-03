@@ -37,6 +37,7 @@ pub(super) async fn public_market() -> Response {
 #[derive(Clone, Copy)]
 enum ReplayBook {
     Rebound(u8),
+    Resting(u8),
     CapturedResting,
 }
 
@@ -70,12 +71,12 @@ async fn public_socket(ws: WebSocketUpgrade, State(source): State<ReplayBook>) -
                     Some(Ok(Message::Ping(_)|Message::Pong(_))) => {},
                     _ => break,
                 },
-                _ = tick.tick(), if subscribed && frames < if matches!(source, ReplayBook::CapturedResting) { 100 } else { 2 } => {
+                _ = tick.tick(), if subscribed && frames < if matches!(source, ReplayBook::Rebound(_)) { 2 } else { 100 } => {
                     let bid = if frames == 0 { "0.006" } else { "0.007" };
                     frames += 1;
                     let (yes_bid, yes_ask) = match source {
-                        ReplayBook::Rebound(1) => (bid.to_string(), "0.010".to_string()),
-                        ReplayBook::Rebound(_) => ("0.990".to_string(), if frames == 1 { "0.994" } else { "0.993" }.to_string()),
+                        ReplayBook::Rebound(1) | ReplayBook::Resting(1) => (bid.to_string(), "0.010".to_string()),
+                        ReplayBook::Rebound(_) | ReplayBook::Resting(_) => ("0.990".to_string(), if frames == 1 { "0.994" } else { "0.993" }.to_string()),
                         ReplayBook::CapturedResting => captured_quotes.clone().unwrap(),
                     };
                     let book = json!({"marketId":42,"updateTimestampMs":get_atomic_clock_realtime().get_time_ns().as_u64()/1_000_000,
@@ -263,7 +264,12 @@ async fn run_replay_with_latency(
     }
     private.state.rpc_frame.lock().unwrap().2 =
         get_atomic_clock_realtime().get_time_ns().as_u64() / 1_000_000_000;
-    let (http, ws, public_task) = public_server(outcome).await;
+    let (http, ws, public_task) = if phase == Phase::Resting {
+        // A replacement needs a book tick after the asynchronous cancel callback.
+        public_server_with_book(ReplayBook::Resting(outcome)).await
+    } else {
+        public_server(outcome).await
+    };
     let (quantity, order_cap, total_cap) = if phase == Phase::Resting {
         // Two resting prices below the replay bid must each meet the venue minimum.
         (250, Decimal::new(125, 2), Decimal::new(25, 1))

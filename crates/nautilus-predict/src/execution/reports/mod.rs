@@ -60,12 +60,19 @@ use crate::{
     signing::PredictOrderHasher,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryRead {
+    IfFilled,
+    WalletGap,
+    PendingTrade,
+}
+
 /// Explicit queries and report tasks collect independent order and trade observations. The venue's
 /// amountFilled unit is unspecified: use zero/nonzero, never compare it to shares.
 async fn collect_target_order(
     config: &PredictExecutionClientConfig,
     hash: B256,
-    force_history: bool,
+    mode: HistoryRead,
     on_order: impl Fn(&PredictOrderData) -> anyhow::Result<()>,
 ) -> anyhow::Result<(PredictOrderData, Vec<PredictMatchData>)> {
     config.session.ensure_account_identity().await?;
@@ -73,7 +80,7 @@ async fn collect_target_order(
     on_order(&row)?;
     let matched = Decimal::from_str_exact(&row.amount_filled)?;
     anyhow::ensure!(matched >= Decimal::ZERO, "Predict negative filled amount");
-    if matched.is_zero() && !force_history {
+    if matched.is_zero() && mode == HistoryRead::IfFilled {
         return Ok((row, Vec::new()));
     }
     let history = config
@@ -84,7 +91,15 @@ async fn collect_target_order(
             config.max_report_pages,
         )
         .await?;
-    if force_history && matched.is_zero() {
+    if matched.is_zero()
+        && (mode == HistoryRead::PendingTrade
+            || row.status == PredictOrderStatus::Filled
+            || history.iter().any(|m| {
+                std::iter::once(&m.taker)
+                    .chain(&m.makers)
+                    .any(|leg| leg.hash == Some(hash))
+            }))
+    {
         return Err(super::recovery::HistoryPending.into());
     }
     Ok((row, history))
@@ -298,7 +313,7 @@ pub(in crate::execution) fn order_report_task(
             let (client_id, venue_id, hash) = target?;
             let (row, matches) = tokio::time::timeout(
                 Duration::from_secs(config.request_timeout_secs),
-                collect_target_order(&config, hash, false, |row| {
+                collect_target_order(&config, hash, HistoryRead::IfFilled, |row| {
                     anyhow::ensure!(
                         !collection_cancellation.is_cancelled(),
                         "Predict order report generation stopped"
@@ -530,6 +545,12 @@ impl PredictExecutionClient {
         } else {
             None
         };
+        let gap = query_guard.as_ref().and_then(|guard| guard.gap);
+        let history_mode = match &query_guard {
+            Some(guard) if guard.expects_trade => HistoryRead::PendingTrade,
+            Some(guard) if guard.gap.is_some() => HistoryRead::WalletGap,
+            _ => HistoryRead::IfFilled,
+        };
         let evidence = Arc::clone(&self.fill_evidence);
         let shares_allowed = self.config.account_state_mode == PredictAccountStateMode::Reported
             && self
@@ -544,7 +565,7 @@ impl PredictExecutionClient {
         let cancellation = self.tasks.cancellation_token();
         self.tasks.spawn_named("predict-query-order", async move {
             let _query_guard = query_guard;
-            let collection = collect_target_order(&config, hash, recovery_read, |row| {
+            let collection = collect_target_order(&config, hash, history_mode, |row| {
                 anyhow::ensure!(
                     !cancellation.is_cancelled(),
                     "Predict order query generation stopped"
@@ -595,6 +616,8 @@ impl PredictExecutionClient {
             }
             let report = (|| -> anyhow::Result<_> {
                 let (row, matches) = result.context("Predict targeted query timed out")??;
+                // Take the same Native order/evidence cutoff as the wallet consumer.
+                let sync = account_sync.state.lock().expect("account sync poisoned");
                 let current = orders
                     .lock()
                     .expect("order snapshots poisoned")
@@ -607,6 +630,10 @@ impl PredictExecutionClient {
                     .ok_or_else(|| {
                         anyhow::anyhow!("Predict targeted query lost its native context")
                     })?;
+                let mut facts = evidence
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Predict evidence poisoned"))?;
+                drop(sync);
                 let Some(InstrumentAny::BinaryOption(instrument)) = instruments
                     .get_cloned(&current.instrument_id())
                     .map(|entry| entry.instrument)
@@ -622,13 +649,10 @@ impl PredictExecutionClient {
                     config.session.account_address(),
                     shares_allowed,
                     venue_id,
-                    current,
+                    current.clone(),
                     InstrumentAny::BinaryOption(instrument),
                     use_gtd,
                 );
-                let mut facts = evidence
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Predict evidence poisoned"))?;
                 let (report, fills) = prepare_target_report(
                     venue_id,
                     &row,
@@ -640,6 +664,9 @@ impl PredictExecutionClient {
                 )?;
                 orders::observe(&rest_ids, venue_id, &row.id);
                 if fills.is_empty() {
+                    if recovery_read && Decimal::from_str_exact(&row.amount_filled)? > Decimal::ZERO {
+                        return Err(super::recovery::HistoryPending.into());
+                    }
                     return Ok(Some(report));
                 }
                 facts.validate_commit(&fills)?;
@@ -655,6 +682,17 @@ impl PredictExecutionClient {
                     fills.iter().map(|fill| fill.report.clone()).collect(),
                 ))?;
                 facts.commit(&fills)?;
+                if gap.is_some() {
+                    let mut recovery = recovery.lock().expect("settlement recovery poisoned");
+                    let mut new_trade = false;
+                    for fill in &fills {
+                        if !current.has_applied_fill(fill.report.trade_id) {
+                            recovery.request(client_id, fill.report.trade_id);
+                            new_trade = true;
+                        }
+                    }
+                    recovery.checked_gap(client_id, gap, !new_trade);
+                }
                 drop(facts);
                 // Native observers acquire account sync before fill evidence.
                 // Never acquire the account lock while holding fill evidence.
@@ -666,13 +704,13 @@ impl PredictExecutionClient {
             match report {
                 Ok(Some(report)) => {
                     account_sync.confirm_report(&report);
-                    let _ =
-                        emitter.try_send_execution_report(ExecutionReport::Order(Box::new(report)));
+                    if emitter.try_send_execution_report(ExecutionReport::Order(Box::new(report))).is_ok() && gap.is_some() {
+                        recovery.lock().expect("settlement recovery poisoned").checked_gap(client_id, gap, true);
+                    }
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    if recovery_read && !super::recovery::retryable(&error) {
-                        recovery.lock().expect("settlement recovery poisoned").block(client_id);
+                    if recovery_read && !super::recovery::retryable(&error) && recovery.lock().expect("settlement recovery poisoned").block_if_current(client_id, gap) {
                         log::error!("Predict settlement recovery blocked for {client_id}; evidence retained for explicit query: {error}");
                     } else {
                         log::warn!("Predict targeted query did not resolve {client_id}: {error}");

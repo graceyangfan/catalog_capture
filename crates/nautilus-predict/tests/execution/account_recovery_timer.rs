@@ -91,7 +91,15 @@ async fn account_recovery_timer_does_not_duplicate_order_queries_and_cancels_on_
             }
             time += 1_000_000_000;
             fire(time);
-            if !commands.borrow().is_empty() {
+            if commands
+                .borrow()
+                .iter()
+                .any(|q| matches!(q, TradingCommand::QueryAccount(_)))
+                && commands
+                    .borrow()
+                    .iter()
+                    .any(|q| matches!(q, TradingCommand::QueryOrder(_)))
+            {
                 break;
             }
         }
@@ -111,11 +119,16 @@ async fn account_recovery_timer_does_not_duplicate_order_queries_and_cancels_on_
             .count(),
         1
     );
-    assert_eq!(commands.borrow().len(), 1);
-    assert!(
-        matches!(commands.borrow()[0], TradingCommand::QueryAccount(_)),
-        "an active order must not cause the account timer to queue QueryOrder"
+    assert_eq!(
+        commands
+            .borrow()
+            .iter()
+            .filter(|q| matches!(q, TradingCommand::QueryOrder(_)))
+            .count(),
+        1,
+        "the gap queues one order check independently of account refresh"
     );
+    let command_count = commands.borrow().len();
     let events = virtual_clock
         .borrow_mut()
         .advance_time(UnixNanos::from(time + 1_000_000_000), true);
@@ -127,7 +140,7 @@ async fn account_recovery_timer_does_not_duplicate_order_queries_and_cancels_on_
     }
     assert_eq!(
         commands.borrow().len(),
-        1,
+        command_count,
         "an old generation callback cannot issue a query"
     );
     assert!(virtual_clock.borrow().timer_names().is_empty());

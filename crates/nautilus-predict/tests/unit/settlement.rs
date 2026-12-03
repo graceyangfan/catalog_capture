@@ -100,7 +100,10 @@ fn matching_notifications_preserve_raw_units_identity_and_suppress_replay_and_do
             .is_none()
     );
     assert_eq!(
-        notices.pending_orders().collect::<Vec<_>>(),
+        notices
+            .pending_trades()
+            .map(|(order, _)| order)
+            .collect::<Vec<_>>(),
         vec![update.venue_order_id]
     );
     let mut success = submitted.clone();
@@ -138,9 +141,79 @@ fn matching_notifications_preserve_raw_units_identity_and_suppress_replay_and_do
             .unwrap()
             .is_none()
     );
-    assert_eq!(notices.pending_orders().count(), 0);
+    assert_eq!(notices.pending_trades().count(), 0);
     notices.retire_orders(&HashSet::from([update.venue_order_id]));
     assert!(notices.entries.is_empty() && notices.by_order.is_empty());
+}
+
+#[test]
+fn split_match_notices_do_not_set_final_economics_and_conflicting_finals_are_rejected() {
+    let (order, mut event) = fixture();
+    let account = order.account_id().unwrap();
+    let mut notices = SettlementNotifications::default();
+    let price = U256::from(220_000_000_000_000_000u64);
+    let amount = |hundredths: u64| PredictWalletFill {
+        executed_price_wei: price,
+        executed_size_wei: U256::from(hundredths) * U256::from(10_000_000_000_000_000u64),
+        executed_value_wei: price * U256::from(hundredths) / U256::from(100),
+    };
+    for (index, size) in [700, 209, 209].into_iter().enumerate() {
+        let PredictWalletEventKind::OrderTransactionSubmitted { fill, .. } = &mut event.kind else {
+            unreachable!()
+        };
+        *fill = amount(size);
+        let published = notices
+            .update(&event, &order, account, 0, 2.into())
+            .unwrap();
+        assert_eq!(published.is_some(), index == 0);
+        assert_eq!(notices.pending_trades().count(), 1);
+    }
+    let PredictWalletEventKind::OrderTransactionSubmitted { settlement_id, .. } =
+        event.kind.clone()
+    else {
+        unreachable!()
+    };
+    let pending = event.clone();
+    let trade = parse::settlement_trade_id(&settlement_id, event.order.order_hash);
+    let venue = VenueOrderId::new(format!("{:#x}", event.order.order_hash));
+    event.kind = PredictWalletEventKind::OrderTransactionSuccess {
+        settlement_id,
+        fill: amount(909),
+        is_maker: Some(true),
+        fee: None,
+    };
+    notices.validate_success(&event, trade, venue).unwrap();
+    assert_eq!(
+        notices
+            .update(&event, &order, account, 0, 3.into())
+            .unwrap()
+            .unwrap()
+            .executed_size_wei,
+        amount(909).executed_size_wei.to_string()
+    );
+    assert!(
+        notices
+            .update(&pending, &order, account, 1, 4.into())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        notices
+            .update(&event, &order, account, 1, 4.into())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(notices.pending_trades().count(), 0);
+    let PredictWalletEventKind::OrderTransactionSuccess { fill, .. } = &mut event.kind else {
+        unreachable!()
+    };
+    *fill = amount(908);
+    assert!(notices.validate_success(&event, trade, venue).is_err());
+    assert!(
+        notices
+            .update(&event, &order, account, 1, 5.into())
+            .is_err()
+    );
 }
 
 #[test]
@@ -179,7 +252,7 @@ fn failed_settlement_resolves_only_its_pending_fact_and_conflicting_success_fail
             .unwrap()
             .is_none()
     );
-    assert_eq!(notices.pending_orders().count(), 0);
+    assert_eq!(notices.pending_trades().count(), 0);
     assert!(order.filled_qty().is_zero());
     let mut success = submitted.clone();
     success.kind = PredictWalletEventKind::OrderTransactionSuccess {
@@ -214,7 +287,7 @@ fn native_fill_resolution_retires_pending_retention_but_does_not_consume_the_suc
         .unwrap()
         .unwrap();
     notices.applied(update.trade_id);
-    assert_eq!(notices.pending_orders().count(), 0);
+    assert_eq!(notices.pending_trades().count(), 0);
     assert!(
         notices
             .update(&submitted, &order, account, 1, 3.into())
@@ -266,7 +339,7 @@ fn terminal_notice_capacity_follows_native_owner_retirement() {
                 .is_some()
         );
     }
-    assert_eq!(notices.pending_orders().count(), 0);
+    assert_eq!(notices.pending_trades().count(), 0);
     assert!(
         notices
             .update(&submitted, &order, account, 0, 4.into())

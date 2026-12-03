@@ -249,6 +249,7 @@ impl PredictExecutionClient {
             let account_sync = Arc::clone(&self.account_sync);
             let fill_evidence = Arc::clone(&self.fill_evidence);
             let settlement_recovery = Arc::clone(&self.settlement_recovery);
+            let wallet_session = self.wallet_auth.clone().zip(self.wallet_epoch.clone());
             let pending_cancels = Arc::clone(&self.pending_cancels);
             let deferred_cancels = Arc::clone(&self.deferred_cancels);
             let pending_submissions = Arc::clone(&self.pending_submissions);
@@ -362,6 +363,23 @@ impl PredictExecutionClient {
                             resources_changed = true;
                         }
                         if order.is_closed() {
+                            // A REST cancel can close the order during the gap, before the
+                            // resubscription handler snapshots the remaining active orders.
+                            if matches!(
+                                event,
+                                OrderEventAny::Canceled(_) | OrderEventAny::Expired(_)
+                            ) && order.venue_order_id().or(registered).is_some()
+                                && let Some((wallet_auth, wallet_epoch)) = &wallet_session
+                            {
+                                let mut recovery = settlement_recovery
+                                    .lock()
+                                    .expect("settlement recovery poisoned");
+                                if !wallet_auth.is_authenticated()
+                                    || recovery.wallet_epoch != wallet_epoch.load(Ordering::Acquire)
+                                {
+                                    recovery.request_gap(order.client_order_id());
+                                }
+                            }
                             sync.active_orders.remove(&order.client_order_id());
                         } else {
                             sync.active_orders.insert(

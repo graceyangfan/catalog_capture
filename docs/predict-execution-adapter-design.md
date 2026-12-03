@@ -267,23 +267,29 @@ strategy hedging, but has no final fee and creates no position. Confirmed metada
 is not a second fill. Cross-channel ordering is not guaranteed. Optional metadata
 receiver failure is logged and cannot suppress execution delivery.
 
-A rejected settlement records a recovery intent keyed by the Native client order
-and settlement trade ID. A single Native clock callback dispatches `QueryOrder`;
-wallet processing does not await recovery IO. The existing query/report path reads
+An authenticated wallet resubscription queues signed active orders, orders closed
+by cancellation or expiry during the gap, and owners with pending settlement
+notices. A rejected settlement queues the same Native owner and its trade ID.
+The Native clock dispatches `QueryOrder` independently of wallet processing. The existing query/report path reads
 REST order status and match history, including locally canceled owners and zero
-REST cumulative counters. A stale zero counter defers publication until a
-consistent observation is available. Account refresh cannot resolve this intent;
-a Native applied fill or a validated Failed notification can. Normal strategy and
-Native queries retain independent feedback. Automatic recovery has at most four
+REST cumulative counters. An owner with a known trade keeps its intent until
+Native applies the fill or the venue sends a validated Failed notification.
+With no prior trade evidence, two consistent order-and-history observations with
+no new trades on separate attempts clear that gap. Each response belongs
+to its original gap. Ordinary strategy and Native queries retain independent feedback. Automatic recovery has at most four
 concurrent queries and five attempts per order, with delays capped at 30 seconds.
-Permanent evidence errors retain the intent and stop automatic retry. Explicit
-queries or a drained reconnect can retry; reset cannot discard unresolved intents.
+Permanent evidence errors retain the intent and stop automatic retry. An explicit
+query or a subsequent wallet subscription can retry the retained intent.
 The standard factory installs the Native clock, including when automatic cash
 refresh is disabled. Custom hosts without a clock require explicit order queries.
 
-Submitted/confirmed field equality remains enforced until venue evidence establishes
-which cross-stage changes are legal. Confirmed duplicate execution, ownership,
-quantity and fee checks remain strict.
+One settlement ID can carry multiple same-price Submitted sizes before one
+aggregate Success. A Submitted message has no match-leg ID. Replays therefore
+update only the largest observed size and whether all observed prices agree.
+The wallet fast path accepts a validated terminal at that price covering every
+observed individual size. Mixed prices, a smaller final size, contradictory
+terminals and inconsistent atomic values require reconciliation. Confirmed
+execution, quantity, fee and duplicate checks still run before Native ingestion.
 
 ### Quantity commissions and precision
 
@@ -339,10 +345,10 @@ can publish an already verified terminal lifecycle fact through the emitter befo
 reading trades. It does not mutate Cache from the worker. Report collection never
 serializes submit/cancel or wallet callbacks behind its network waits.
 
-A target query uses one order GET and market-scoped matches only for nonzero
-reported fills. Each Native QueryOrder executes independently; an older history
-read cannot silently consume a newer query. Query scheduling and frequency limits
-remain with Native. Overlapping results use current Native ownership and standard
+An ordinary target query uses one order GET and reads market-scoped matches for
+nonzero reported fills. Pending settlements and wallet gaps also read matches
+when the order GET reports zero. Recovery serializes reads for the same owner.
+The Native clock schedules recovery. Overlapping results use current Native ownership and standard
 trade deduplication; a stale OPEN snapshot cannot reopen a confirmed canceled order. No second status GET requires the venue to remain unchanged.
 Applied Native quantities plus unseen real trades form cumulative progress; the
 endpoint need not return an already-applied prefix again. Client shutdown fences

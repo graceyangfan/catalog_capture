@@ -1050,7 +1050,7 @@ fn native_purge_keeps_pending_match_evidence_until_a_terminal_settlement_fact() 
             .lock()
             .unwrap()
             .notifications
-            .pending_orders()
+            .pending_trades()
             .count(),
         0
     );

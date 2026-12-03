@@ -113,6 +113,9 @@ async fn rejected_settlement_recovers_canceled_order_net_inventory_once_after_re
         }),
         None,
     );
+    // The 5-share Submitted below is a synthetic conflict. For the historical hash
+    // in the fixture the signed BUY requested 4.91 shares; the on-chain OrderFilled
+    // reports gross 4.91 and a separate SHARES fee. No raw Submitted was retained.
     let mut submitted = event("orderTransactionSubmitted", 1);
     submitted["orderHash"] = json!(hash);
     submitted["settlementId"] = json!("incident-replay");
@@ -262,7 +265,7 @@ async fn rejected_settlement_recovers_canceled_order_net_inventory_once_after_re
             .status(),
         OrderStatus::Canceled
     );
-    fire(300_000_000_000);
+    fire(clock.get_time_ns().as_u64() + 300_000_000_000);
     assert!(
         commands.borrow().is_empty(),
         "Native application retires the intent"
@@ -278,7 +281,16 @@ async fn rejected_settlement_recovers_canceled_order_net_inventory_once_after_re
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn aggregate_wallet_success_drives_strategy_exit_while_rest_history_is_empty() {
+    strategy_exit_after_settlement(false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn reconciled_settlement_drives_existing_strategy_take_profit_at_net_inventory() {
+    strategy_exit_after_settlement(true).await;
+}
+
+async fn strategy_exit_after_settlement(recover: bool) {
     use super::exit_orders::{PublicState, barrier, exit_socket, strategy};
     use nautilus_core::time::get_atomic_clock_realtime;
     use nautilus_predict::PredictDataClientConfig;
@@ -343,15 +355,19 @@ async fn reconciled_settlement_drives_existing_strategy_take_profit_at_net_inven
         );
     row["order"]["hash"] = json!(hash);
     *private.state.order_snapshot.lock().unwrap() = Some(json!({"success":true,"data":row}));
-    let mut history = matches::match_row(1);
-    history["settlementId"] = json!("strategy-recovery");
-    history["taker"]["hash"] = json!(hash);
-    history["taker"]["amount"] = json!("200000000000000000000");
-    history["taker"]["price"] = json!("10000000000000000");
-    history["taker"]["fee"] = json!({"type":"SHARES","amount":"4000000000000000000"});
-    history["executedAt"] =
-        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true));
-    *private.state.match_snapshot.lock().unwrap() = Some(vec![history]);
+    if recover {
+        let mut history = matches::match_row(1);
+        history["settlementId"] = json!("strategy-recovery");
+        history["taker"]["hash"] = json!(hash);
+        history["taker"]["amount"] = json!("200000000000000000000");
+        history["taker"]["price"] = json!("10000000000000000");
+        history["taker"]["fee"] = json!({"type":"SHARES","amount":"4000000000000000000"});
+        history["executedAt"] =
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true));
+        *private.state.match_snapshot.lock().unwrap() = Some(vec![history]);
+    } else {
+        *private.state.match_snapshot.lock().unwrap() = Some(vec![]);
+    }
     let mut own = OrderTestBuilder::new(OrderType::Limit)
         .trader_id(trader_id())
         .strategy_id("PREDICT-EXIT-001".into())
@@ -410,6 +426,11 @@ async fn reconciled_settlement_drives_existing_strategy_take_profit_at_net_inven
         .await;
         let mut success = fill(1);
         success["orderHash"] = json!(hash);
+        success["details"]["price"] = json!("0.010");
+        success["details"]["quantity"] = json!("200");
+        success["details"]["quantityFilled"] = json!("200");
+        success["details"]["value"] = json!("2");
+        success["details"]["valueFilled"] = json!("2");
         success["timestamp"] =
             json!(get_atomic_clock_realtime().get_time_ns().as_u64() / 1_000_000);
         success["settlementId"] = json!("strategy-recovery");
@@ -418,9 +439,18 @@ async fn reconciled_settlement_drives_existing_strategy_take_profit_at_net_inven
         let mut submitted = success.clone();
         submitted["type"] = json!("orderTransactionSubmitted");
         submitted["kind"] = json!("PURCHASE");
-        submitted["fill"] = json!({"executedPriceWei":"10000000000000000", "executedSizeWei":"199000000000000000000", "executedValueWei":"1990000000000000000"});
-        private.wallet(submitted);
-        private.wallet(success.clone());
+        submitted["fill"] = json!({"executedPriceWei":"10000000000000000", "executedSizeWei":"150000000000000000000", "executedValueWei":"1500000000000000000"});
+        private.wallet(submitted.clone());
+        submitted["fill"] = json!({"executedPriceWei":"10000000000000000", "executedSizeWei":"50000000000000000000", "executedValueWei":"500000000000000000"});
+        private.wallet(submitted.clone());
+        private.wallet(submitted); // repeated match notice
+        if recover {
+            let mut malformed = success.clone();
+            malformed["fill"]["executedValueWei"] = json!("2000000000000000001");
+            private.wallet(malformed);
+        } else {
+            private.wallet(success.clone());
+        }
         barrier("Native reconciled inventory", || {
             cache
                 .borrow()

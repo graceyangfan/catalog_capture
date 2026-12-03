@@ -333,11 +333,11 @@ async fn authenticate(headers: HeaderMap, State(s): State<Public>, body: Bytes) 
         .push(json!({"kind":"authenticate","request":request}));
     json_response(json!({"success":true,"data":{"token":JWT}}))
 }
-fn definition() -> Value {
+fn definition(alignment_secs: u64) -> Value {
     let mut row: Value =
         serde_json::from_str(include_str!("../../test_data/market_2859346.json")).unwrap();
     let now = get_atomic_clock_realtime().get_time_ns().as_u64() / 1_000_000_000;
-    let start = chrono::DateTime::from_timestamp((now / 300 * 300) as i64, 0)
+    let start = chrono::DateTime::from_timestamp((now - now % alignment_secs) as i64, 0)
         .unwrap()
         .with_timezone(&chrono_tz::America::New_York);
     let end = start + chrono::Duration::seconds(300);
@@ -457,6 +457,10 @@ struct HostFixture {
     task: JoinHandle<std::io::Result<()>>,
 }
 async fn fixture(writes: bool, removals: usize) -> HostFixture {
+    fixture_with_market(writes, removals, definition(300)).await
+}
+
+async fn fixture_with_market(writes: bool, removals: usize, def: Value) -> HostFixture {
     let backing = server(vec![]).await;
     *backing.state.position_snapshot.lock().unwrap() = Some(vec![]);
     *backing.state.match_snapshot.lock().unwrap() = Some(vec![]);
@@ -477,7 +481,6 @@ async fn fixture(writes: bool, removals: usize) -> HostFixture {
     };
     let public = PublicState(Arc::new(Mutex::new(vec![])));
     let trace = Arc::new(Mutex::new(vec![]));
-    let def = definition();
     let source = Public {
         market: def.clone(),
         trace: trace.clone(),
@@ -1207,7 +1210,7 @@ async fn cli(record: bool) {
         get_atomic_clock_realtime().get_time_ns().as_u64() / 1_000_000_000;
     let public = PublicState(Arc::new(Mutex::new(vec![])));
     let trace = Arc::new(Mutex::new(vec![]));
-    let def = definition();
+    let def = definition(300);
     let source = Public {
         market: def.clone(),
         trace: trace.clone(),

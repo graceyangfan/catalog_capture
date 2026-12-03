@@ -832,10 +832,35 @@ impl FillEvidence {
 struct Notice {
     order: VenueOrderId,
     settlement_id: String,
-    fill: PredictWalletFill,
-    submitted: bool,
-    terminal: Option<PredictSettlementStatus>,
+    // A repeated notice has no leg ID. Track compatibility, never sum the sizes.
+    submitted_price: Option<U256>,
+    largest_match: U256,
+    terminal: Option<(PredictSettlementStatus, PredictWalletFill)>,
     applied: bool,
+}
+impl Notice {
+    fn validate_terminal(
+        &self,
+        status: PredictSettlementStatus,
+        fill: &PredictWalletFill,
+    ) -> anyhow::Result<()> {
+        if let Some((previous, facts)) = &self.terminal {
+            anyhow::ensure!(
+                *previous == status && facts == fill,
+                "Predict settlement terminal status or raw facts changed"
+            );
+        } else if !self.largest_match.is_zero() {
+            anyhow::ensure!(
+                self.submitted_price == Some(fill.executed_price_wei)
+                    && fill.executed_size_wei >= self.largest_match,
+                "Predict terminal economics require reconciliation: order={}, status={status:?}, submitted_price={:?}, largest_match={}, terminal={fill:?}",
+                self.order,
+                self.submitted_price,
+                self.largest_match
+            );
+        }
+        Ok(())
+    }
 }
 #[derive(Debug, Default, Clone)]
 pub(super) struct SettlementNotifications {
@@ -857,14 +882,10 @@ impl SettlementNotifications {
             && let Some(previous) = self.entries.get(&trade_id)
         {
             anyhow::ensure!(
-                previous.order == venue_order_id
-                    && previous.settlement_id == *settlement_id
-                    && previous.fill == *fill
-                    && previous.terminal != Some(PredictSettlementStatus::Failed),
-                "Predict confirmed settlement contradicts prior matching facts: trade={trade_id}, order={venue_order_id}, prior_status={:?}, prior_fill={:?}, incoming_fill={fill:?}",
-                previous.terminal,
-                previous.fill
+                previous.order == venue_order_id && previous.settlement_id == *settlement_id,
+                "Predict settlement identity changed: trade={trade_id}, order={venue_order_id}"
             );
+            previous.validate_terminal(PredictSettlementStatus::Confirmed, fill)?;
         }
         Ok(())
     }
@@ -894,12 +915,11 @@ impl SettlementNotifications {
             entry.applied = true;
         }
     }
-    #[cfg(test)]
-    pub fn pending_orders(&self) -> impl Iterator<Item = VenueOrderId> + '_ {
+    pub fn pending_trades(&self) -> impl Iterator<Item = (VenueOrderId, TradeId)> + '_ {
         self.entries
-            .values()
-            .filter(|entry| !entry.applied && entry.terminal.is_none())
-            .map(|entry| entry.order)
+            .iter()
+            .filter(|(_, entry)| !entry.applied && entry.terminal.is_none())
+            .map(|(trade, entry)| (entry.order, *trade))
     }
     pub fn update(
         &mut self,
@@ -965,31 +985,36 @@ impl SettlementNotifications {
         let entry = self.entries.entry(id).or_insert_with(|| Notice {
             order: hash,
             settlement_id: settlement_id.clone(),
-            fill: fill.clone(),
-            submitted: false,
+            submitted_price: None,
+            largest_match: U256::ZERO,
             terminal: None,
             applied,
         });
         anyhow::ensure!(
-            entry.order == hash && entry.settlement_id == *settlement_id && entry.fill == *fill,
-            "Predict settlement notification raw facts changed: trade={id}, order={hash}, status={status:?}, prior_status={:?}, prior_fill={:?}, incoming_fill={fill:?}",
-            entry.terminal,
-            entry.fill
+            entry.order == hash && entry.settlement_id == *settlement_id,
+            "Predict settlement identity changed: trade={id}, order={hash}"
         );
         self.by_order.entry(hash).or_default().insert(id);
         let publish = match status {
             PredictSettlementStatus::Submitted => {
-                let publish = !entry.submitted && entry.terminal.is_none() && !entry.applied;
-                entry.submitted = true;
-                publish
+                if entry.terminal.is_some() || entry.applied {
+                    return Ok(None);
+                }
+                let first = entry.largest_match.is_zero();
+                if first {
+                    entry.submitted_price = Some(fill.executed_price_wei);
+                } else if entry.submitted_price != Some(fill.executed_price_wei) {
+                    entry.submitted_price = None;
+                }
+                entry.largest_match = entry.largest_match.max(fill.executed_size_wei);
+                first
             }
             terminal => {
-                anyhow::ensure!(
-                    entry.terminal.is_none_or(|previous| previous == terminal),
-                    "Predict settlement terminal status changed"
-                );
+                entry.validate_terminal(terminal, fill)?;
                 let publish = entry.terminal.is_none();
-                entry.terminal = Some(terminal);
+                if publish {
+                    entry.terminal = Some((terminal, fill.clone()));
+                }
                 publish
             }
         };

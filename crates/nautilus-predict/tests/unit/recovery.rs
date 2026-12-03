@@ -98,3 +98,52 @@ fn automatic_recovery_has_a_global_concurrency_cap() {
     }
     assert_eq!(state.due(0).len(), MAX_ACTIVE_QUERIES);
 }
+
+#[test]
+fn later_disconnect_fences_old_results_and_empty_snapshots_require_two_reads() {
+    let state: SharedRecovery = Default::default();
+    let owner = ClientOrderId::from("GAP-OWNER");
+    let clock = Box::leak(Box::new(AtomicTime::new(false, UnixNanos::default())));
+    state.lock().unwrap().request_gap(owner);
+    let old = QueryGuard::acquire(state.clone(), owner, clock).unwrap();
+    state.lock().unwrap().request_gap(owner);
+    {
+        let mut recovery = state.lock().unwrap();
+        recovery.checked_gap(owner, old.gap, false);
+        assert!(!recovery.block_if_current(owner, old.gap));
+    }
+    drop(old);
+    assert_eq!(state.lock().unwrap().due(0), vec![owner]);
+    let read = QueryGuard::acquire(state.clone(), owner, clock).unwrap();
+    let gap = read.gap;
+    state.lock().unwrap().checked_gap(owner, gap, true);
+    drop(read);
+    assert!(state.lock().unwrap().due(1_999_999_999).is_empty());
+    assert_eq!(state.lock().unwrap().due(2_000_000_000), vec![owner]);
+    let retry = QueryGuard::acquire(state.clone(), owner, clock).unwrap();
+    state.lock().unwrap().checked_gap(owner, retry.gap, true);
+    assert!(state.lock().unwrap().is_empty());
+}
+
+#[test]
+fn resubscription_rearms_closed_owners_and_keeps_known_trades_until_resolved() {
+    let mut recovery = SettlementRecovery::default();
+    let active = ClientOrderId::from("ACTIVE");
+    let canceled = ClientOrderId::from("CANCELED");
+    let trade = TradeId::from("TRADE");
+    recovery.wallet_subscribed(0, [active].into_iter(), [].into_iter());
+    assert!(recovery.is_empty());
+
+    recovery.request(canceled, trade);
+    recovery.block(canceled);
+    recovery.wallet_subscribed(1, [active].into_iter(), [(canceled, trade)].into_iter());
+    let due: HashSet<_> = recovery.due(0).into_iter().collect();
+    assert_eq!(due, HashSet::from([active, canceled]));
+    let gap = recovery.gap(canceled);
+    recovery.checked_gap(canceled, gap, true);
+    recovery.checked_gap(canceled, gap, true);
+    assert!(recovery.expects_trade(canceled));
+    recovery.resolved(canceled, trade);
+    assert!(!recovery.contains(canceled));
+    assert!(recovery.contains(active));
+}

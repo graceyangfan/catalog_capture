@@ -599,15 +599,44 @@ async fn consume(
     let wallet_epoch = ws.connection_epoch_handle();
     while let Some((message, received)) = ws.next_timed_message().await? {
         match message {
-            PredictWalletStreamMessage::Subscribed {
-                connection_epoch: 0,
-            } => {}
-            PredictWalletStreamMessage::Subscribed { .. } => {
-                context
-                    .account_refresh_required
-                    .store(true, Ordering::Release);
-                context.metadata_notify.notify_one();
-                log::info!("Predict wallet resubscribed; requesting account refresh");
+            PredictWalletStreamMessage::Subscribed { connection_epoch } => {
+                // Snapshot before processing the next wallet message. The Native observer
+                // publishes ownership and applies fills under this same account lock.
+                {
+                    let sync = context.sync.state.lock().expect("account sync poisoned");
+                    let orders = context.orders.lock().expect("order snapshots poisoned");
+                    let evidence = context
+                        .fill_evidence
+                        .lock()
+                        .expect("fill evidence poisoned");
+                    let mut recovery = context
+                        .settlement_recovery
+                        .lock()
+                        .expect("settlement recovery poisoned");
+                    recovery.wallet_subscribed(
+                        connection_epoch,
+                        sync.active_orders
+                            .iter()
+                            .filter_map(|(owner, hash)| hash.map(|_| *owner)),
+                        evidence
+                            .notifications
+                            .pending_trades()
+                            .filter_map(|(hash, trade)| {
+                                orders
+                                    .get(&hash)
+                                    .map(|order| (order.client_order_id(), trade))
+                            }),
+                    );
+                }
+                if connection_epoch != 0 {
+                    context
+                        .account_refresh_required
+                        .store(true, Ordering::Release);
+                    context.metadata_notify.notify_one();
+                    log::info!(
+                        "Predict wallet resubscribed; reconciling affected orders and account"
+                    );
+                }
             }
             PredictWalletStreamMessage::Wallet {
                 event,

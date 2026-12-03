@@ -8,6 +8,8 @@
 
 #[path = "execution/settlement_recovery.rs"]
 mod settlement_recovery;
+#[path = "execution/silent_settlement.rs"]
+mod silent_settlement;
 
 #[path = "execution/quantity_commission.rs"]
 mod quantity_commission;
@@ -1092,10 +1094,23 @@ fn reported_client_with_removal(
     mpsc::UnboundedReceiver<ExecutionEvent>,
     Rc<RefCell<Cache>>,
 ) {
+    reported_client_with_reconnect_interval(server, enabled, None)
+}
+
+fn reported_client_with_reconnect_interval(
+    server: &Server,
+    removal_enabled: bool,
+    interval_secs: Option<u64>,
+) -> (
+    PredictExecutionClient,
+    mpsc::UnboundedReceiver<ExecutionEvent>,
+    Rc<RefCell<Cache>>,
+) {
     let (_, rx, cache) = client(server);
     let mut cfg = config(server);
     cfg.account_state_mode = PredictAccountStateMode::Reported;
-    cfg.orderbook_removal_enabled = enabled;
+    cfg.orderbook_removal_enabled = removal_enabled;
+    cfg.reconnect_reconciliation_interval_secs = interval_secs;
     cfg.chain = Some(PredictChainClientConfig::new(
         PredictEnvironment::BnbMainnet,
         format!("{}/rpc", server.http).into(),
