@@ -328,32 +328,33 @@ async fn missed_success(scenario: Scenario) {
     wire["fee"] = json!({"type":"SHARES","amountWei":FEE});
     venue.wallet(wire.clone());
     wallet_barrier(&venue, &mut engine, &mut rx, &wire).await;
-    let events = callbacks.borrow();
-    assert_eq!(
-        events
+    {
+        let events = callbacks.borrow();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, OrderEventAny::Canceled(_)))
+                .count(),
+            1
+        );
+        let fills: Vec<_> = events
             .iter()
-            .filter(|e| matches!(e, OrderEventAny::Canceled(_)))
-            .count(),
-        1
-    );
-    let fills: Vec<_> = events
-        .iter()
-        .filter_map(|e| {
-            if let OrderEventAny::Filled(f) = e {
-                Some(f)
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert_eq!(fills.len(), 1);
-    assert_eq!(fills[0].last_qty, Quantity::from("9.09"));
-    assert_eq!(fills[0].quantity_commission, Some(Quantity::from("0.1818")));
-    assert_eq!(
-        cache.borrow().positions(None, None, None, None, None)[0].quantity,
-        Quantity::from("8.9082")
-    );
-    drop(events);
+            .filter_map(|e| {
+                if let OrderEventAny::Filled(f) = e {
+                    Some(f)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(fills.len(), 1);
+        assert_eq!(fills[0].last_qty, Quantity::from("9.09"));
+        assert_eq!(fills[0].quantity_commission, Some(Quantity::from("0.1818")));
+        assert_eq!(
+            cache.borrow().positions(None, None, None, None, None)[0].quantity,
+            Quantity::from("8.9082")
+        );
+    }
     let reads = venue.state.order_requests.lock().unwrap().len();
     let history = venue.state.match_requests.lock().unwrap().len();
     assert_eq!((reads, history), (expected_reads, expected_reads));
