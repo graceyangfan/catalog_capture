@@ -199,7 +199,7 @@ fills or pending risk ownership. It does not assert that the venue removed an or
 | Create 201 receipt | Routing/optional receipt metadata; no acceptance assertion |
 | Owned Accepted | Immediate Accepted |
 | Wallet cancellation | Close the remainder once known matches and reported fills are accounted for |
-| Wallet expiry | Publish Expired on receipt |
+| Wallet expiry | Publish Expired once outstanding BSC evidence for the order is reconciled |
 | noMarketMatch / rejectedPostOnly, no confirmed/reported fill or pending settlement | Rejected with the venue reason |
 | Rejection with confirmed/reported/pending execution, any rejectedDuplicate or unknown reason | Immediate rejection observation; retain Native state and request independent order status |
 | Transaction Submitted / Failed | Optional settlement CustomData; no economic fill |
@@ -293,6 +293,31 @@ The wallet fast path accepts a validated terminal at that price covering every
 observed individual size. Mixed prices, a smaller final size, contradictory
 terminals and inconsistent atomic values require reconciliation. Confirmed
 execution, quantity, fee and duplicate checks still run before Native ingestion.
+
+### BSC fill observation
+
+BSC observation is disabled by default. To enable it on mainnet, set
+`bsc_ws_url = "wss://bsc-rpc.publicnode.com"` in the existing `[predict]` section
+of the [node profile](../examples/predict-node.toml.example). A custom Rust host
+must pass the URL to `PredictExecutionClientConfig::bsc_ws_url` and supply the
+Native reconciliation clock. A provider-specific URL belongs in local configuration.
+
+The execution client shares one WSS connection across its orders. The endpoint
+must support `eth_subscribe` for logs, `eth_getBlockByNumber` with the
+`finalized` tag, and `eth_getLogs` for recovery. Verify all three from the
+deployment host. The [BNB Chain endpoint guide](https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/)
+lists public mainnet endpoints with restricted log queries.
+
+The listener matches exchange `OrderFilled` logs against the locally registered
+signed order hash and outcome token. A match protects the observed shares and
+schedules a REST query for the original order. Wallet success and REST settlement
+history use the same Native trade ID derived from the settlement ID and order hash.
+Replaying the chain log adds no fill. On reconnect, the client backfills from its
+in-memory block checkpoint. Removed logs require a finalized rescan and original-order
+reconciliation before the adapter releases the affected evidence.
+
+The Rust client warns when the feed is interrupted. For a per-fill comparison of
+BSC and wallet arrival times, use the [validation guide](reference/predict-validation.md#comparing-fill-arrivals).
 
 ### Quantity commissions and precision
 

@@ -25,6 +25,9 @@ renewal uses the independent auth_signer. Product TOML uses submission_enabled
 (default false). The host forwards Native risk and recovery policy without extra
 admission rules.
 
+For optional mainnet WSS observation, provider requirements and reconnect behavior,
+see [BSC fill observation](../../docs/predict-execution-adapter-design.md#bsc-fill-observation).
+
 ## Native interaction
 
 Strategies send Native commands; Native risk, Engine, Cache and Portfolio own

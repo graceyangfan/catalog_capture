@@ -54,3 +54,18 @@ venue timestamps, ingestion times and strategy callback times separately. Source
 cadence is not transport latency; relays add forwarding overhead. Exclude
 compilation, fixture setup and concurrent benchmarks from timed samples. Native
 event logging is part of callback latency and must be held constant between runs.
+
+## Comparing fill arrivals
+
+Run the [read-only arrival probe](../../tests/probe_predict_fill_arrivals.py)
+on the execution host during ordinary trading. Give it a new directory under
+ignored `data/` for its private output. It listens to the authenticated wallet
+and the public BSC feed on the same host and timestamps each arrival with a
+monotonic clock.
+
+Use REST settlement details to join the transaction hash and signed order hash
+to the wallet settlement ID. The probe compares uniquely matched legs with the
+same token and gross shares. Its summary reports wallet Submitted and Success
+separately. A positive wallet-minus-chain value means BSC arrived first.
+Report the paired sample count alongside p50 and p95. A count of zero leaves
+the ordering unknown. REST polling delay is a separate measurement.
