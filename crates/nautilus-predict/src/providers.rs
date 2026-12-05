@@ -23,7 +23,7 @@ use nautilus_model::{
     enums::AssetClass,
     identifiers::{InstrumentId, Symbol},
     instruments::{BinaryOption, InstrumentAny},
-    types::{Currency, Money, Price, Quantity, fixed::FIXED_PRECISION},
+    types::{Currency, Price, Quantity, fixed::FIXED_PRECISION},
 };
 use rust_decimal::Decimal;
 use ustr::Ustr;
@@ -275,7 +275,6 @@ pub(crate) fn instruments_from_market_with_window(
                 .size_precision(SNAPSHOT_SIZE_PRECISION)
                 .price_increment(price_increment)
                 .size_increment(size_increment)
-                .min_notional(Money::from_decimal(Decimal::ONE, currency)?)
                 .min_price(min_price)
                 .max_price(max_price)
                 .outcome(Ustr::from(outcome.name.as_str()))
@@ -341,14 +340,14 @@ mod tests {
     #[test]
     fn crypto_definitions_preserve_price_bounds_notional_and_historical_window() {
         use chrono::{TimeZone, Utc};
-        use nautilus_model::types::{Money, Price};
+        use nautilus_model::types::Price;
         let response: PredictResponse<PredictMarket> =
             serde_json::from_str(include_str!("../test_data/market_2859346.json")).unwrap();
         let (_, definitions) = instruments_from_market(&response.data, 1.into()).unwrap();
         for instrument in definitions {
             assert_eq!(instrument.min_price(), Some(Price::from("0.00")));
             assert_eq!(instrument.max_price(), Some(Price::from("1.00")));
-            assert_eq!(instrument.min_notional(), Some(Money::from("1 USDT")));
+            assert_eq!(instrument.min_notional(), None);
             let nautilus_model::instruments::InstrumentAny::BinaryOption(binary) = instrument
             else {
                 unreachable!()

@@ -87,8 +87,8 @@ rejected; quote-budget BUY is expressed through Native quote_quantity.
 For 100 shares at .020 and 100 bps, BUY signs at most 2.02 USDT for 100 shares;
 SELL signs 100 shares for at least 1.98 USDT before fees. These signed terms do
 not promise available liquidity. SDK input constraints include three significant
-price digits, five significant quantity digits, .01-share minimum and 1 USDT
-signed collateral minimum. Execution precision is independent of order-entry
+price digits and five significant quantity digits. BUY requires at least 1 USDT
+in signed collateral. SELL requires 1 share for LIMIT and .01 shares for MARKET. Execution precision is independent of order-entry
 rounding. LIMIT rejects terms the SDK would silently truncate.
 
 `TimeInForce::Fok` on MARKET maps to `isFillOrKill=true`; GTC omits it. Neither

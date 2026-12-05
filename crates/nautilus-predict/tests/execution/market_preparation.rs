@@ -139,7 +139,7 @@ async fn strategy_market_price_signs_exact_sdk_bounds_without_orderbook_or_fundi
 }
 
 #[tokio::test]
-async fn invalid_strategy_price_is_denied_and_slippage_floor_minimum_still_rejects() {
+async fn invalid_strategy_price_is_denied_before_post() {
     let server = server(vec![]).await;
     let (mut client, mut rx, cache) = submissions::setup_client(&server, OBSERVED);
     let _portfolio = portfolio(&cache);
@@ -156,7 +156,6 @@ async fn invalid_strategy_price_is_denied_and_slippage_floor_minimum_still_rejec
         json!("-0.1"),
         json!("1.1"),
         json!("oops"),
-        json!("0.009"),
     ]
     .into_iter()
     .enumerate()

@@ -1326,31 +1326,64 @@ async fn sdk_range_salt_collision_preserves_original_owner_and_never_reposts_has
 }
 
 #[tokio::test]
-async fn sdk_valid_subminimum_orders_are_denied_without_scaling_and_one_usdt_is_admitted() {
-    for quantity in ["0.01", "99", "100"] {
+async fn signed_order_minimum_depends_on_side_and_order_type() {
+    use OrderSide::{Buy, Sell};
+    use OrderType::{Limit, Market};
+    for (side, ty, quantity, rejection) in [
+        (Buy, Limit, "0.01", Some("1 USDT")),
+        (Buy, Limit, "99", Some("1 USDT")),
+        (Buy, Limit, "100", None),
+        (Buy, Market, "99", Some("1 USDT")),
+        (Buy, Market, "100", None),
+        (Sell, Limit, "0.999", Some("1 share")),
+        (Sell, Limit, "1", None),
+        (Sell, Market, "0.009", Some("0.01 shares")),
+        (Sell, Market, "0.01", None),
+    ] {
         let server = server(vec![]).await;
-        server.state.create_replies.lock().unwrap().push_back((
-            201,
-            0,
-            vec!["orderAccepted".into()],
-        ));
+        server
+            .state
+            .create_replies
+            .lock()
+            .unwrap()
+            .push_back((201, 0, vec![]));
         let (mut client, mut rx, cache, _portfolio, _) = connected(&server, 1).await;
-        let order = OrderTestBuilder::new(OrderType::Limit)
+        let mut builder = OrderTestBuilder::new(ty);
+        builder
             .trader_id(trader_id())
             .instrument_id(instrument_id(1))
             .client_order_id(ClientOrderId::new("MINIMUM-NOTIONAL"))
-            .side(OrderSide::Buy)
-            .price(Price::from("0.010"))
-            .quantity(Quantity::from(quantity))
-            .post_only(true)
-            .build();
+            .side(side)
+            .quantity(Quantity::from(quantity));
+        if ty == Limit {
+            builder.price(Price::from("0.010")).post_only(true);
+        }
+        let order = builder.build();
         cache
             .borrow_mut()
             .add_order(order.clone(), None, None, false)
             .unwrap();
-        client.submit_order(submit(&order)).unwrap();
+        let command = if ty == Market {
+            super::market_preparation::priced(&order, json!("0.010"), 0)
+        } else {
+            submit(&order)
+        };
+        client.submit_order(command).unwrap();
+        if rejection.is_none() {
+            super::exit_orders::barrier("signed order reaches the venue", || {
+                !server.state.creations.lock().unwrap().is_empty()
+            })
+            .await;
+            let body = server.state.creations.lock().unwrap()[0].clone();
+            server.wallet(super::exit_orders::wire_event(
+                &body,
+                "orderAccepted",
+                1,
+                Decimal::ZERO,
+            ));
+        }
         let mut engine = engine(&cache);
-        let expected = if quantity == "100" {
+        let expected = if rejection.is_none() {
             OrderStatus::Accepted
         } else {
             OrderStatus::Denied
@@ -1365,7 +1398,7 @@ async fn sdk_valid_subminimum_orders_are_denied_without_scaling_and_one_usdt_is_
             {
                 let event = next(&mut rx).await;
                 if let ExecutionEvent::Order(OrderEventAny::Denied(denied)) = &event {
-                    assert!(denied.reason.as_str().contains("venue minimum of 1 USDT"));
+                    assert!(denied.reason.as_str().contains(rejection.unwrap()));
                 }
                 apply(&mut engine, &event);
             }
@@ -1382,11 +1415,15 @@ async fn sdk_valid_subminimum_orders_are_denied_without_scaling_and_one_usdt_is_
         );
         {
             let posts = server.state.creations.lock().unwrap();
-            assert_eq!(posts.len(), usize::from(quantity == "100"));
-            if quantity == "100" {
+            assert_eq!(posts.len(), usize::from(rejection.is_none()));
+            if rejection.is_none() {
                 assert_eq!(
                     posts[0]["data"]["order"]["makerAmount"],
-                    "1000000000000000000"
+                    if side == Sell && ty == Market {
+                        "10000000000000000"
+                    } else {
+                        "1000000000000000000"
+                    }
                 );
             }
         }

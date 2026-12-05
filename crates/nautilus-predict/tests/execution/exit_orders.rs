@@ -17,7 +17,7 @@ async fn native_sell_limit_market_inventory_approval_reservations_and_minimum() 
         "inventory",
         "approval",
         "reserved",
-        "minimum",
+        "low_proceeds",
         "quiet",
         "reduce_only",
         "zero_cash",
@@ -74,7 +74,11 @@ async fn native_sell_limit_market_inventory_approval_reservations_and_minimum() 
         let command = if kind == OrderType::Market {
             market_preparation::priced(
                 &order,
-                json!(if case == "minimum" { "0.009" } else { "0.020" }),
+                json!(if case == "low_proceeds" {
+                    "0.009"
+                } else {
+                    "0.020"
+                }),
                 100,
             )
         } else {
@@ -94,6 +98,7 @@ async fn native_sell_limit_market_inventory_approval_reservations_and_minimum() 
                 | "inventory"
                 | "approval"
                 | "reserved"
+                | "low_proceeds"
         );
         timeout(Duration::from_secs(3), async {
             loop {
@@ -127,6 +132,8 @@ async fn native_sell_limit_market_inventory_approval_reservations_and_minimum() 
                 posts[0]["data"]["order"]["takerAmount"],
                 if kind == OrderType::Limit {
                     "2000000000000000000"
+                } else if case == "low_proceeds" {
+                    "891000000000000000"
                 } else {
                     "1980000000000000000"
                 }
@@ -283,7 +290,7 @@ async fn rust_strategy_livenode_cancel_rejection_never_overlaps_taker_sell() {
     run_exit(false, true, false, false).await;
 }
 #[tokio::test(flavor = "current_thread")]
-async fn rust_strategy_livenode_subminimum_stop_reports_rejection_without_overselling() {
+async fn rust_strategy_livenode_stop_sells_exact_residual_below_one_usdt() {
     run_exit(false, false, true, false).await;
 }
 #[tokio::test(flavor = "current_thread")]
@@ -683,41 +690,6 @@ pub(super) async fn run_exit_case(
             })
             .await;
             cancel_gate.notify_one();
-            if minimum {
-                // Native risk now owns the instrument minimum-notional check.
-                barrier(
-                    "Native denies the subminimum stop before submission",
-                    || {
-                        journal.borrow().iter().any(|r| {
-                            r["type"] == "Denied"
-                                && r["reason"]
-                                    .as_str()
-                                    .is_some_and(|reason| reason.contains("NOTIONAL_BELOW_MINIMUM"))
-                        })
-                    },
-                )
-                .await;
-                assert_eq!(private.state.creations.lock().unwrap().len(), 1);
-                assert_eq!(
-                    cache
-                        .borrow()
-                        .positions_open(None, Some(&instrument_id(1)), None, None, None)[0]
-                        .quantity
-                        .as_decimal(),
-                    Decimal::from(150)
-                );
-                barrier("subminimum retains updated reported cash", || {
-                    cache.borrow().account(&account_id()).is_some_and(|a| {
-                        a.balance_total(Some(Currency::USDT()))
-                            .unwrap()
-                            .as_decimal()
-                            == Decimal::new(998598, 3)
-                    })
-                })
-                .await;
-                handle.stop();
-                return;
-            }
             if !full_race {
                 barrier("line 258", || {
                     private.state.creations.lock().unwrap().len() == 2
@@ -732,14 +704,35 @@ pub(super) async fn run_exit_case(
                     stop["data"]["order"]["makerAmount"],
                     "150000000000000000000"
                 );
-                assert_eq!(stop["data"]["order"]["takerAmount"], "1188000000000000000");
+                assert_eq!(
+                    stop["data"]["order"]["takerAmount"],
+                    if minimum {
+                        "742500000000000000"
+                    } else {
+                        "1188000000000000000"
+                    }
+                );
+                // The historical low-price replay ended at denial, before this sale.
+                let stop_evidence = if minimum { None } else { saved.as_ref() };
                 let event = wire_event(&stop, "orderAccepted", 1, Decimal::ZERO);
-                send_wallet(&private, &mut wallet, event, saved.as_ref());
-                let event = settlement(&stop, 1, 150, 150, "0.008", "exit-stop", false);
-                send_wallet(&private, &mut wallet, event, saved.as_ref());
+                send_wallet(&private, &mut wallet, event, stop_evidence);
+                let event = settlement(
+                    &stop,
+                    1,
+                    150,
+                    150,
+                    if minimum { "0.005" } else { "0.008" },
+                    "exit-stop",
+                    false,
+                );
+                send_wallet(&private, &mut wallet, event, stop_evidence);
                 {
                     let mut block = private.state.rpc_frame.lock().unwrap();
-                    block.0 += 1_176_000_000_000_000_000;
+                    block.0 += if minimum {
+                        735_000_000_000_000_000
+                    } else {
+                        1_176_000_000_000_000_000
+                    };
                     block.1 += 1;
                     block.2 =
                         get_atomic_clock_realtime().get_time_ns().as_u64() / 1_000_000_000 + 1;
@@ -761,6 +754,8 @@ pub(super) async fn run_exit_case(
         .await;
         let final_cash = if profit || full_race {
             Decimal::from_str_exact("1000.548").unwrap()
+        } else if minimum {
+            Decimal::new(999333, 3)
         } else {
             Decimal::from_str_exact("999.774").unwrap()
         };
@@ -804,7 +799,7 @@ pub(super) async fn run_exit_case(
     let creates = private.state.creations.lock().unwrap();
     assert_eq!(
         creates.len(),
-        if profit || cancel_reject || minimum || full_race {
+        if profit || cancel_reject || full_race {
             1
         } else {
             2
@@ -831,7 +826,7 @@ pub(super) async fn run_exit_case(
             assert_eq!(events[taker]["quantity"], "150.0000000000000000");
         }
     }
-    if profit || full_race || !cancel_reject && !minimum {
+    if !cancel_reject {
         let cache = cache.borrow();
         let positions = cache.positions(None, Some(&instrument_id(1)), None, None, None);
         assert_eq!(positions.len(), 1);
@@ -841,6 +836,8 @@ pub(super) async fn run_exit_case(
             // Entry inventory cost and the actual exit commission are each included once.
             if profit || full_race {
                 Decimal::new(548, 3)
+            } else if minimum {
+                Decimal::new(-667, 3)
             } else {
                 Decimal::new(-226, 3)
             }
@@ -853,14 +850,6 @@ pub(super) async fn run_exit_case(
                 .iter()
                 .any(|r| r["callback"] == "on_order_cancel_rejected")
         );
-    }
-    if minimum {
-        assert_eq!(report["finalCash"], "998.59800000");
-        assert!(journal.borrow().iter().any(|r| {
-            r["reason"]
-                .as_str()
-                .is_some_and(|v| v.contains("NOTIONAL_BELOW_MINIMUM"))
-        }));
     }
     report
 }

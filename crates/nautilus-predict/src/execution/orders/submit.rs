@@ -348,10 +348,18 @@ pub(in crate::execution) fn terms(
         !use_gtd || order.time_in_force() != TimeInForce::Gtd || expiry > now / 1_000_000_000 + 120,
         "Predict GTD expiry must be more than 2 minutes in the future"
     );
-    anyhow::ensure!(
-        cost >= Decimal::ONE,
-        "Predict order is below the venue minimum of 1 USDT"
-    );
+    match (order.order_side(), order.order_type()) {
+        (OrderSide::Buy, _) => anyhow::ensure!(
+            cost >= crate::common::MIN_BUY_NOTIONAL,
+            "Predict buy is below the venue minimum of 1 USDT"
+        ),
+        (OrderSide::Sell, OrderType::Limit) => anyhow::ensure!(
+            qty >= crate::common::MIN_LIMIT_SELL_QUANTITY,
+            "Predict LIMIT sell requires at least 1 share"
+        ),
+        // MARKET amount preparation already enforces its 0.01 share minimum.
+        _ => {}
+    }
     Ok(OrderTerms {
         cost,
         price: decimal_wei(px)?,

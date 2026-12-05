@@ -56,6 +56,11 @@ pub static PREDICT_VENUE: LazyLock<Venue> = LazyLock::new(|| Venue::new(Ustr::fr
 /// Nautilus data-client identity for the public Predict adapter.
 pub const PREDICT: &str = "PREDICT";
 
+/// Minimum signed collateral for a Predict buy (LIMIT or MARKET), in USDT.
+pub const MIN_BUY_NOTIONAL: rust_decimal::Decimal = rust_decimal::Decimal::ONE;
+/// Minimum number of outcome shares for a Predict LIMIT sell.
+pub const MIN_LIMIT_SELL_QUANTITY: rust_decimal::Decimal = rust_decimal::Decimal::ONE;
+
 /// Stable domain routing information for one Predict binary market.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PredictMarketContext {

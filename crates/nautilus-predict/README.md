@@ -107,8 +107,9 @@ and [rolling capture example](../../examples/capture.predict-native.toml).
 
 Predict selectors use canonical feed symbols such as BTCUSDT; their market/outcome
 identities remain separate from Binance instruments.
-Crypto Up/Down windows use market/title metadata, price bounds 0..1 and a 1 USDT
-minimum notional; an ended trading window does not prove settled holdings.
+Crypto Up/Down windows use market/title metadata and price bounds 0..1.
+Predict requires 1 USDT for buys, 1 share for LIMIT sells and 0.01 shares for MARKET sells.
+Settlement of holdings is tracked separately from the end of the trading window.
 
 Discovery/subscription rollover is shared with capture. Instrument metadata remains
 while Native retained orders/open positions or unresolved facts require it. Books

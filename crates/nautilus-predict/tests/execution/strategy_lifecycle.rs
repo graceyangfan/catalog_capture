@@ -82,16 +82,17 @@ impl Case {
         )
     }
     fn residual_retry(self) -> bool {
-        matches!(self, Self::TerminalRetry | Self::ShareResidualAbove)
-    }
-    fn terminal_residual(self) -> bool {
-        matches!(self, Self::TerminalStop | Self::ShareResidualBelow)
+        matches!(
+            self,
+            Self::TerminalStop
+                | Self::TerminalRetry
+                | Self::ShareResidualBelow
+                | Self::ShareResidualAbove
+        )
     }
     fn remaining_position(self) -> u32 {
         match self {
             Self::DefaultReduceOnly => 150,
-            Self::ShareResidualBelow => 126,
-            Self::TerminalStop => 100,
             _ => self.passive_holding(),
         }
     }
@@ -426,11 +427,11 @@ async fn native_default_reduce_only_is_denied_without_post_or_position_loss() {
     run(Case::DefaultReduceOnly, true).await;
 }
 #[tokio::test(flavor = "current_thread")]
-async fn native_close_preserves_share_fee_residual_below_slippage_minimum() {
+async fn native_close_sells_residual_with_signed_proceeds_below_one_usdt() {
     run(Case::ShareResidualBelow, true).await;
 }
 #[tokio::test(flavor = "current_thread")]
-async fn native_close_completes_share_fee_residual_above_slippage_minimum() {
+async fn native_close_sells_residual_with_signed_proceeds_above_one_usdt() {
     run(Case::ShareResidualAbove, true).await;
 }
 #[tokio::test(flavor = "current_thread")]
@@ -674,13 +675,12 @@ async fn run(case: Case, from_saved: bool) -> Value {
     let mut books = vec![];
     let final_cash = match case {
         Case::Profit => Decimal::new(10006, 1),
-        Case::TakerEntryClose | Case::NativeQuotes | Case::ShareResidualAbove => {
-            Decimal::new(999774, 3)
-        }
+        Case::TakerEntryClose
+        | Case::NativeQuotes
+        | Case::ShareResidualAbove
+        | Case::ShareResidualBelow => Decimal::new(999774, 3),
         Case::DefaultReduceOnly => Decimal::new(998598, 3),
-        Case::ShareResidualBelow => Decimal::new(99878616, 5),
         Case::ConcurrentPartialBuy => Decimal::new(99940536, 5),
-        Case::TerminalStop => Decimal::new(99902136, 5),
         Case::EntryRejected | Case::EntryDenied => Decimal::from(1000),
         _ => Decimal::new(99980536, 5),
     };
@@ -1426,21 +1426,7 @@ async fn run(case: Case, from_saved: bool) -> Value {
                             OrderStatus::PartiallyFilled
                         );
                         assert_eq!(exit_requests(&private, case).len(), 3);
-                        if case.terminal_residual() {
-                            send(
-                                &private,
-                                &mut events,
-                                wire_event(&stop, "orderCancelled", 1, Decimal::from(first)),
-                                saved.as_ref(),
-                            );
-                            barrier("residual minimum reaches the owning rejection path", || {
-                                // Native minimum and adapter signed-floor minimum
-                                // both deny before submission; neither sends a POST.
-                                callback(&journal, "on_order_denied")
-                            })
-                            .await;
-                            assert_eq!(exit_requests(&private, case).len(), 3);
-                        } else if case.residual_retry() {
+                        if case.residual_retry() {
                             send(
                                 &private,
                                 &mut events,
@@ -1459,11 +1445,19 @@ async fn run(case: Case, from_saved: bool) -> Value {
                                     * 1_000_000_000_000_000_000)
                                     .to_string()
                             );
+                            // Older captures ended at cancellation under the previous notional rule.
+                            let residual_evidence = saved.as_ref().filter(|record| {
+                                record["walletEvents"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .any(|event| event["settlementId"] == "native-residual-stop")
+                            });
                             send(
                                 &private,
                                 &mut events,
                                 wire_event(&residual, "orderAccepted", 1, Decimal::ZERO),
-                                saved.as_ref(),
+                                residual_evidence,
                             );
                             cash(
                                 &private,
@@ -1482,7 +1476,7 @@ async fn run(case: Case, from_saved: bool) -> Value {
                                     "native-residual-stop",
                                     false,
                                 ),
-                                saved.as_ref(),
+                                residual_evidence,
                             );
                         } else {
                             cash(
@@ -1719,7 +1713,7 @@ async fn run(case: Case, from_saved: bool) -> Value {
             fills,
             if case == Case::DefaultReduceOnly {
                 3
-            } else if case == Case::Profit || case.terminal_residual() {
+            } else if case == Case::Profit {
                 4
             } else {
                 5
@@ -1897,16 +1891,15 @@ async fn run(case: Case, from_saved: bool) -> Value {
             .iter()
             .filter(|o| matches!(o.status(), OrderStatus::Denied | OrderStatus::Rejected))
             .collect::<Vec<_>>();
-        if case == Case::ShareResidualAbove {
+        if case != Case::DefaultReduceOnly {
             assert!(failed.is_empty());
             assert_eq!(private.state.creations.lock().unwrap().len(), 4);
         } else {
             assert_eq!(failed.len(), 1);
             let order = failed[0];
-            let default = case == Case::DefaultReduceOnly;
             assert_eq!(order.order_type(), OrderType::Market);
             assert_eq!(order.order_side(), OrderSide::Sell);
-            assert_eq!(order.is_reduce_only(), default);
+            assert!(order.is_reduce_only());
             assert_eq!(
                 order.quantity().as_decimal(),
                 Decimal::from(case.remaining_position())
@@ -1935,17 +1928,13 @@ async fn run(case: Case, from_saved: bool) -> Value {
                     .iter()
                     .any(|r| r["clientOrderId"] == id && r["callback"] == "on_order_accepted")
             );
-            let reason = if default {
-                "reduce-only is unsupported"
-            } else {
-                "minimum of 1 USDT"
-            };
-            assert!(callbacks.iter().any(|r| r["clientOrderId"] == id
-                && r["reason"].as_str().is_some_and(|r| r.contains(reason))));
-            assert_eq!(
-                private.state.creations.lock().unwrap().len(),
-                if default { 2 } else { 3 }
-            );
+            assert!(callbacks.iter().any(|r| {
+                r["clientOrderId"] == id
+                    && r["reason"]
+                        .as_str()
+                        .is_some_and(|r| r.contains("reduce-only is unsupported"))
+            }));
+            assert_eq!(private.state.creations.lock().unwrap().len(), 2);
         }
         assert_eq!(
             *private.state.sell_inventory.lock().unwrap(),
