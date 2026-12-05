@@ -102,8 +102,9 @@ async fn collect_target_order(
     }
     let history = config
         .session
-        .collect_matches(
+        .collect_order_matches(
             Some(row.market_id),
+            Some(hash),
             config.report_page_size,
             config.max_report_pages,
         )
@@ -260,6 +261,7 @@ fn prepare_target_report(
         &fills.iter().collect::<Vec<_>>(),
         observed,
     )?;
+    super::chain_logs::check_coverage(&evidence.chain_logs, venue_id, fills.iter())?;
     evidence.validate_cancel(&report, &ids)?;
     Ok((report, fills))
 }
@@ -325,7 +327,7 @@ pub(in crate::execution) fn order_report_task(
                         !collection_cancellation.is_cancelled(),
                         "Predict order report generation stopped"
                     );
-                    if row.status != PredictOrderStatus::Expired {
+                    if row.status != PredictOrderStatus::Expired || config.bsc_ws_url.is_some() {
                         return Ok(());
                     }
                     let Some(current) = collection_orders
@@ -395,17 +397,14 @@ pub(in crate::execution) fn order_report_task(
                 InstrumentAny::BinaryOption(instrument.clone()),
                 use_gtd,
             );
+            let facts = evidence.lock().expect("fill evidence poisoned");
+            if facts.chain_recheck.contains_key(&venue_id) {
+                return Err(super::recovery::HistoryPending.into());
+            }
             let (report, fills) = prepare_target_report(
-                venue_id,
-                &row,
-                matches,
-                &context,
-                &hasher,
-                &*evidence
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Predict fill evidence poisoned"))?,
-                observed,
+                venue_id, &row, matches, &context, &hasher, &facts, observed,
             )?;
+            drop(facts);
             orders::observe(&rest_ids, venue_id, &row.id);
             drop(order);
             drop(cache);
@@ -569,12 +568,14 @@ impl PredictExecutionClient {
         let cancellation = self.tasks.cancellation_token();
         self.tasks.spawn_named("predict-query-order", async move {
             let _query_guard = query_guard;
+            let fork = evidence.lock().expect("fill evidence poisoned")
+                .chain_recheck.get(&venue_id).copied();
             let collection = collect_target_order(&config, hash, history_mode, |row| {
                 anyhow::ensure!(
                     !cancellation.is_cancelled(),
                     "Predict order query generation stopped"
                 );
-                if row.status != PredictOrderStatus::Expired {
+                if row.status != PredictOrderStatus::Expired || config.bsc_ws_url.is_some() {
                     return Ok(());
                 }
                 let current = orders
@@ -664,10 +665,17 @@ impl PredictExecutionClient {
                     clock.get_time_ns(),
                 )?;
                 orders::observe(&rest_ids, venue_id, &row.id);
+                if let Some(current_fork) = facts.chain_recheck.get(&venue_id)
+                    && (fork.as_ref() != Some(current_fork) || history_mode == HistoryRead::IfFilled)
+                {
+                    return Err(super::recovery::HistoryPending.into());
+                }
                 if fills.is_empty() {
                     if recovery_read && Decimal::from_str_exact(&row.amount_filled)? > Decimal::ZERO {
                         return Err(super::recovery::HistoryPending.into());
                     }
+                    emitter.try_send_execution_report(ExecutionReport::Order(Box::new(report.clone())))?;
+                    facts.chain_recheck.remove(&venue_id);
                     return Ok(Some(report));
                 }
                 facts.validate_commit(&fills)?;
@@ -682,7 +690,13 @@ impl PredictExecutionClient {
                     Box::new(report),
                     fills.iter().map(|fill| fill.report.clone()).collect(),
                 ))?;
+                facts.chain_recheck.remove(&venue_id);
                 facts.commit(&fills)?;
+                for fill in &fills {
+                    if !current.has_applied_fill(fill.report.trade_id) {
+                        facts.queue(std::slice::from_ref(fill))?;
+                    }
+                }
                 if gap.is_some() {
                     let mut recovery = recovery.lock().expect("settlement recovery poisoned");
                     let mut new_trade = false;
@@ -705,7 +719,7 @@ impl PredictExecutionClient {
             match report {
                 Ok(Some(report)) => {
                     account_sync.confirm_report(&report);
-                    if emitter.try_send_execution_report(ExecutionReport::Order(Box::new(report))).is_ok() && gap.is_some() {
+                    if gap.is_some() {
                         recovery.lock().expect("settlement recovery poisoned").checked_gap(client_id, gap, true);
                     }
                 }

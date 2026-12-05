@@ -15,6 +15,7 @@
 //! Live execution client for Predict commands, wallet facts and Native reports.
 
 mod account;
+mod chain_logs;
 mod context;
 mod fills;
 mod lifecycle;
@@ -89,6 +90,7 @@ pub struct PredictExecutionClient {
         Option<nautilus_common::live::sender::EventSender<nautilus_common::messages::DataEvent>>,
     tasks: TaskGroup,
     stream_task: Option<TaskRef>,
+    bsc_checkpoint: Arc<AtomicU64>,
     account_query_active: Arc<AtomicBool>,
     account_orders: context::OrderSnapshots<ClientOrderId>,
     account_sync: Arc<account::AccountSync>,
@@ -195,6 +197,7 @@ impl PredictExecutionClient {
             data_sender: nautilus_common::live::runner::try_get_data_event_sender(),
             tasks: TaskGroup::new(),
             stream_task: None,
+            bsc_checkpoint: Default::default(),
             account_query_active: Arc::new(AtomicBool::new(false)),
             account_orders: Default::default(),
             account_sync: Arc::new(account::AccountSync::default()),

@@ -1524,7 +1524,7 @@ async fn run(case: Case, from_saved: bool) -> Value {
             .await;
             private.state.remove_replies.lock().unwrap().push_back((
                 200,
-                json!({"echoRemoved":true}),
+                json!({"echoCancelledStatus":true}),
                 0,
             ));
             passive_phase.set(passive_strategy::Phase::Cancel);

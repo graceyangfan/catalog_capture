@@ -382,6 +382,7 @@ pub(in crate::execution) struct SubmitWorker {
     pub salt: U256,
     pub pending: PendingSubmissions,
     pub orders: context::OrderSnapshots<VenueOrderId>,
+    pub fill_evidence: crate::execution::fills::SharedFillEvidence,
     pub rest_ids: orders::RestOrderIds,
     pub account_refresh_required: Arc<AtomicBool>,
     pub account_sync: Arc<account::AccountSync>,
@@ -613,10 +614,28 @@ impl SubmitWorker {
                         .into(),
                 ));
             }
-            if self
-                .orders
-                .lock()
-                .expect("order snapshots poisoned")
+            let mut orders = self.orders.lock().expect("order snapshots poisoned");
+            if self.config.bsc_ws_url.is_some() {
+                let facts = self.fill_evidence.lock().expect("fill evidence poisoned");
+                if facts
+                    .chain_logs
+                    .keys()
+                    .chain(facts.chain_recheck.keys())
+                    .any(|hash| {
+                        orders.get(hash).is_some_and(|o| {
+                            o.instrument_id() == self.order.instrument_id()
+                                && o.strategy_id() == self.order.strategy_id()
+                                && o.order_side() == self.order.order_side()
+                                && facts.chain_pending(*hash, o)
+                        })
+                    })
+                {
+                    return Err(CommandFailure::not_sent(
+                        "Predict on-chain execution awaits original-order reconciliation",
+                    ));
+                }
+            }
+            if orders
                 .get(&id)
                 .is_some_and(|existing| existing.client_order_id() != self.order.client_order_id())
             {
@@ -634,10 +653,7 @@ impl SubmitWorker {
                     })?
                     .venue_id = Some(id);
                 // Install correlation before POST. Only immutable snapshots are stored here.
-                self.orders
-                    .lock()
-                    .expect("order snapshots poisoned")
-                    .insert(id, snapshot);
+                orders.insert(id, snapshot);
                 sync.active_orders
                     .insert(self.order.client_order_id(), Some(id));
                 guard.venue_id = Some(id);

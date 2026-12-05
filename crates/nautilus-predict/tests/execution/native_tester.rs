@@ -292,6 +292,9 @@ async fn run(case: &str, saved: Option<&Value>) -> Value {
                 public.0.lock().unwrap()[0]
                     .send(Message::Text(second.to_string().into()))
                     .unwrap();
+                if replaces {
+                    private.confirm_cancel(wallet[n].clone(), n + 1).await;
+                }
                 if case == "modify_rejected" {
                     barrier("ExecTester native modify rejection", || {
                         events.borrow().iter().any(|e| e["type"] == "ModifyDenied")
@@ -316,7 +319,10 @@ async fn run(case: &str, saved: Option<&Value>) -> Value {
             })
             .await;
         }
-        handle.stop(); // Unmodified ExecTester.on_stop issues cancel via native node shutdown.
+        handle.stop(); // ExecTester.on_stop issues cancel through the node.
+        if let Some(last) = wallet.last() {
+            private.confirm_cancel(last.clone(), wallet.len()).await;
+        }
     };
     timeout(Duration::from_secs(15), async {
         tokio::join!(driver, live.run())

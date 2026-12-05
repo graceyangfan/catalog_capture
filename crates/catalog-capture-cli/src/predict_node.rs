@@ -52,6 +52,7 @@ pub struct PredictSettings {
     pub account_id: AccountId,
     pub privy_credentials_file: PathBuf,
     pub rpc_url: String,
+    pub bsc_ws_url: Option<String>,
     #[serde(default)]
     pub environment: Environment,
     pub http_url: Option<String>,
@@ -243,6 +244,7 @@ pub async fn prepare(
     };
     let mut execution =
         PredictExecutionClientConfig::new(profile.predict.account_id, session, wallet);
+    execution.bsc_ws_url = profile.predict.bsc_ws_url.map(Into::into);
     execution.auth_signer = Some(signer.clone());
     execution.account_refresh_interval_secs = profile.predict.account_refresh_interval_secs;
     execution.account_state_mode = PredictAccountStateMode::Reported;

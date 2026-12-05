@@ -114,6 +114,8 @@ pub(super) struct FillEvidence {
     // Native owns applied allocations; its owner retention/purge also bounds these facts.
     entries: ahash::AHashMap<TradeId, BufferedFill>,
     pub notifications: SettlementNotifications,
+    pub(super) chain_recheck: HashMap<VenueOrderId, nautilus_core::UUID4>,
+    pub(super) chain_logs: super::chain_logs::OrderLogs,
     deferred_cancels: ahash::AHashMap<VenueOrderId, PredictWalletEvent>,
     by_order: ahash::AHashMap<VenueOrderId, OrderEvidence>,
     queued: ahash::AHashMap<VenueOrderId, HashMap<TradeId, Option<nautilus_core::UnixNanos>>>,
@@ -287,6 +289,11 @@ fn same_facts(left: &BufferedFill, right: &BufferedFill) -> bool {
         && left.raw.gross_shares == right.raw.gross_shares
         && left.raw.fee == right.raw.fee
         && (left.raw.fee.is_zero() || left.raw.fee_type == right.raw.fee_type)
+        && left
+            .raw
+            .transaction_hash
+            .zip(right.raw.transaction_hash)
+            .is_none_or(|(a, b)| a == b)
         && left.raw.price == right.raw.price
 }
 
@@ -351,6 +358,8 @@ impl FillEvidence {
     pub fn retire_orders(&mut self, retired: &HashSet<VenueOrderId>) {
         self.notifications.retire_orders(retired);
         for hash in retired {
+            self.chain_logs.remove(hash);
+            self.chain_recheck.remove(hash);
             self.deferred_cancels.remove(hash);
             self.queued.remove(hash);
             if let Some(ids) = self.by_order.remove(hash) {
@@ -429,10 +438,30 @@ impl FillEvidence {
         }
     }
 
+    /// A chain observation remains protected until matching settlement shares reach Native.
+    pub fn chain_pending(&self, owner: VenueOrderId, order: &context::WorkerOrder) -> bool {
+        if self.chain_recheck.contains_key(&owner) {
+            return true;
+        }
+        if !self.chain_logs.contains_key(&owner) {
+            return false;
+        }
+        super::chain_logs::check_coverage(
+            &self.chain_logs,
+            owner,
+            self.by_order
+                .get(&owner)
+                .into_iter()
+                .flat_map(|e| &e.ids)
+                .filter(|id| order.has_applied_fill(**id))
+                .filter_map(|id| self.entries.get(id)),
+        )
+        .is_err()
+    }
     /// Reuse complete ID membership only for the same immutable Native history.
-    /// Economic totals remain optional; new facts and replaced histories are rechecked.
     pub fn has_unapplied(&mut self, owner: VenueOrderId, order: &context::WorkerOrder) -> bool {
-        self.notifications.has_pending(owner)
+        self.chain_pending(owner, order)
+            || self.notifications.has_pending(owner)
             || self.by_order.get_mut(&owner).is_some_and(|facts| {
                 if facts.ids.len() == order.fill_count()
                     && facts
@@ -862,6 +891,12 @@ impl FillEvidence {
                     .ids
                     .insert(report.report.trade_id);
                 entry.insert(report.clone());
+            } else if let Some(tx) = report.raw.transaction_hash {
+                self.entries
+                    .get_mut(&report.report.trade_id)
+                    .expect("existing settlement")
+                    .raw
+                    .transaction_hash = Some(tx);
             }
         }
         Ok(())

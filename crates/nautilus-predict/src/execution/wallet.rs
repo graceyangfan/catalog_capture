@@ -183,6 +183,13 @@ impl WalletReportContext {
                 )
             })
             .unwrap_or((None, false));
+        if matches!(
+            event.kind,
+            PredictWalletEventKind::OrderExpired | PredictWalletEventKind::OrderNotAccepted { .. }
+        ) && evidence.chain_pending(id, &order)
+        {
+            return Err(super::recovery::HistoryPending.into());
+        }
         let Some(report) = parse::parse_wallet_report_with_registration(
             event,
             order.as_ref(),
@@ -270,6 +277,10 @@ impl WalletReportContext {
             if let ExecutionReport::Order(status) = &report
                 && status.order_status == OrderStatus::Canceled
             {
+                if evidence.chain_pending(id, &order) {
+                    evidence.defer_wallet_cancel(id, event);
+                    return Err(super::recovery::HistoryPending.into());
+                }
                 evidence.validate_cancel(status, &Default::default())?;
                 evidence.clear_wallet_cancel(id);
                 if confirmed.as_decimal() >= order.submitted_quantity().as_decimal() {

@@ -444,6 +444,7 @@ async fn matches_scope_signer_and_preserve_each_leg_and_fee_asset() {
             first: Some(3),
             after: Some(NEXT),
             market_id: Some(42),
+            order_hash: None,
             min_value_usdt_wei: Some(U256::MAX),
             is_signer_maker: Some(true),
         })

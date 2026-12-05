@@ -424,7 +424,7 @@ async fn run_replay_with_latency(
             }
             if phase == Phase::Fill {
                 // Recorded-shape synthetic settlement, explicitly zero-fee for native accounting.
-                let mut settled = accepted;
+                let mut settled = accepted.clone();
                 settled["type"] = json!("orderTransactionSuccess");
                 settled["settlementId"] = json!("replay-settlement");
                 settled["fill"] = json!({"executedPriceWei":body["data"]["pricePerShare"],
@@ -561,6 +561,10 @@ async fn run_replay_with_latency(
                         *private.state.position_snapshot.lock().unwrap() = Some(vec![row.clone()]);
                     }
                     pages.extend(vec![json!({"success":true,"data":[row]}); 1000]);
+                }
+                if gross < 100 {
+                    accepted["details"]["quantityFilled"] = json!(gross.to_string());
+                    private.confirm_cancel(accepted, n + 1).await;
                 }
             }
         }
@@ -905,13 +909,13 @@ async fn latency_probe_measures_native_strategy_callbacks_without_a_running_coll
             assert_eq!(snapshot.counters["metadata_miss"], 0);
             assert_eq!(snapshot.counters["metadata_requests"], 1);
             assert_eq!(snapshot.counters["metadata_hit"], creates);
-            // Resting replay has two real wallet confirmations in addition to its accepts.
+            // Resting receives two accepts and two cancels. Partial fills receive an accept, fill, and cancel.
             assert_eq!(
                 snapshot.distributions[&LatencyMetric::WsToStrategyCallback].completed_observations,
-                if phase == Phase::Resting { 4 } else { 2 },
+                if phase == Phase::Resting { 4 } else { 3 },
                 "callback correlations: {snapshot:?}"
             );
-            assert_eq!(snapshot.pending_correlations as u64, creates);
+            assert_eq!(snapshot.pending_correlations, 0);
             assert!(snapshot.counters["rpc_requests"] >= 5);
         }
     }

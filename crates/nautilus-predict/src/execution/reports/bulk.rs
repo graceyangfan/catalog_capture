@@ -549,10 +549,16 @@ fn finish(
             grouped.get(&id).map_or(&[], Vec::as_slice),
             now,
         )?;
-        evidence
-            .lock()
-            .expect("fill evidence poisoned")
-            .validate_cancel(&report, &ids)?;
+        let facts = evidence.lock().expect("fill evidence poisoned");
+        if facts.chain_recheck.contains_key(&id) {
+            return Err(super::super::recovery::HistoryPending.into());
+        }
+        super::super::chain_logs::check_coverage(
+            &facts.chain_logs,
+            id,
+            grouped.get(&id).into_iter().flatten().copied(),
+        )?;
+        facts.validate_cancel(&report, &ids)?;
         reports.push(report);
     }
     reports.sort_by_key(|r| r.venue_order_id);

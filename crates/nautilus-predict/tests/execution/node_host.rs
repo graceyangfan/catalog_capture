@@ -713,6 +713,9 @@ async fn run_scenario(scenario: Scenario, saved: Option<&Value>) -> Value {
                 events.borrow().iter().any(|e| e["type"] == "Accepted")
             })
             .await;
+            if replace || custom {
+                backing.confirm_cancel(ack.clone(), 1).await;
+            }
             if replace {
                 barrier("first canceled and strategy QueryAccount sent", || {
                     strategy_callbacks
@@ -807,7 +810,8 @@ async fn run_scenario(scenario: Scenario, saved: Option<&Value>) -> Value {
                 assert_eq!(second["data"]["pricePerShare"], "11000000000000000");
                 let ack = ack_from_fixture(&second, saved, 2);
                 wallet.push(ack.clone());
-                backing.wallet(ack);
+                backing.wallet(ack.clone());
+                backing.confirm_cancel(ack, 2).await;
                 barrier(
                     "replacement canceled and funds released before stop",
                     || {
@@ -879,6 +883,9 @@ async fn run_scenario(scenario: Scenario, saved: Option<&Value>) -> Value {
             }
         }
         handle.stop();
+        if writes && !replace && !custom {
+            backing.confirm_cancel(wallet[0].clone(), 1).await;
+        }
     };
     timeout(Duration::from_secs(15), async {
         tokio::join!(driver, prepared.node.run())

@@ -324,14 +324,15 @@ async fn run(scenario: Scenario) {
                 Scenario::RestConfirmed | Scenario::FilledAfterRemoval
             ) {
                 private.after_remove(index + 1).await;
-                let cache = shared_cache.borrow();
                 assert_eq!(
-                    cache.orders_open(None, None, None, None, None)[0].status(),
+                    shared_cache
+                        .borrow()
+                        .orders_open(None, None, None, None, None)[0]
+                        .status(),
                     OrderStatus::PendingCancel
                 );
                 assert_eq!(observed.borrow().canceled, index);
                 assert_eq!(private.state.creations.lock().unwrap().len(), index + 1);
-                drop(cache);
                 if scenario == Scenario::FilledAfterRemoval {
                     let mut fill = super::exit_orders::settlement(
                         &body,

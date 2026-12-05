@@ -194,6 +194,7 @@ impl PredictExecutionClient {
         let recovery = self.settlement_recovery.clone();
         let core = self.core.clone();
         let healthy = self.healthy.clone();
+        let observe_chain = self.config.bsc_ws_url.is_some();
         let cancellation = self.tasks.cancellation_token();
         let clock = self.clock;
         let mirrors = self.mirror_cleanup();
@@ -211,7 +212,21 @@ impl PredictExecutionClient {
             None,
             None,
             Some(TimeEventCallback::RustLocal(Rc::new(move |event| {
-                if cancellation.is_cancelled() || !healthy.load(Ordering::Acquire) {
+                if cancellation.is_cancelled() {
+                    return;
+                }
+                if !healthy.load(Ordering::Acquire) {
+                    // The wallet worker can end while the BSC observer and authenticated
+                    // REST client still belong to this generation. Drain original-order reads.
+                    if observe_chain && core.is_connected() {
+                        dispatch_order_queries(
+                            &core,
+                            &pending,
+                            clock,
+                            &recovery,
+                            event.ts_event.as_u64(),
+                        );
+                    }
                     return;
                 }
                 // Retire mirrors after Native purges, independent of incoming commands.

@@ -2566,6 +2566,15 @@ fn changed_worker_view_between_proof_and_retirement_is_retained() {
 
 #[test]
 fn settlement_recovery_dispatches_closed_owner_with_cash_maintenance_disabled() {
+    check_closed_owner_recovery(false);
+}
+
+#[test]
+fn chain_recovery_dispatches_closed_owner_after_the_wallet_worker_stops() {
+    check_closed_owner_recovery(true);
+}
+
+fn check_closed_owner_recovery(chain_only: bool) {
     use nautilus_common::{
         clock::VirtualClock,
         msgbus::{MessageBus, TypedIntoHandler},
@@ -2580,7 +2589,11 @@ fn settlement_recovery_dispatches_closed_owner_with_cash_maintenance_disabled() 
     auth.succeed();
     client.wallet_auth = Some(auth);
     client.wallet_epoch = Some(Arc::new(std::sync::atomic::AtomicU64::new(0)));
-    client.healthy.store(true, Ordering::Release);
+    if chain_only {
+        client.config.bsc_ws_url = Some("wss://rpc.invalid".into());
+        client.core.set_connected();
+    }
+    client.healthy.store(!chain_only, Ordering::Release);
     let own = order(true);
     cache
         .borrow_mut()

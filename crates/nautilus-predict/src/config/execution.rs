@@ -46,6 +46,8 @@ pub struct PredictExecutionClientConfig {
     pub websocket: PredictWalletWebSocketConfig,
     /// With a source configured, connect initializes a reported cash account through Portfolio.
     pub chain: Option<PredictChainClientConfig>,
+    /// Optional BSC log subscription. The endpoint may contain a provider token.
+    pub bsc_ws_url: Option<nautilus_core::string::secret::SecretString>,
     pub account_state_mode: PredictAccountStateMode,
     /// Explicit opt-in to REST orderbook removal, which does not invalidate a signature on-chain.
     /// Commands verify cached GTC/GTD limit orders; `BatchCancelOrders` groups eligible IDs
@@ -95,6 +97,7 @@ impl PredictExecutionClientConfig {
             session,
             websocket,
             chain: None,
+            bsc_ws_url: None,
             account_state_mode: PredictAccountStateMode::Reported,
             orderbook_removal_enabled: false,
             use_gtd: true,
@@ -135,6 +138,18 @@ impl PredictExecutionClientConfig {
             "Predict execution transport environments differ"
         );
         self.websocket.validated_ws_url()?;
+        if let Some(endpoint) = &self.bsc_ws_url {
+            let url = nautilus_network::http::Url::parse(endpoint.expose_secret())
+                .map_err(|_| anyhow::anyhow!("Invalid BSC WebSocket endpoint"))?;
+            anyhow::ensure!(
+                url.scheme() == "wss"
+                    && url.host_str().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none(),
+                "BSC logs require a WSS endpoint"
+            );
+        }
         if let Some(chain) = &self.chain {
             chain.validate()?;
             anyhow::ensure!(

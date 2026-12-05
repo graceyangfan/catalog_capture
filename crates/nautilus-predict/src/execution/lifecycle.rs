@@ -617,6 +617,24 @@ impl PredictExecutionClient {
             .expect("settlement recovery poisoned")
             .reconnect();
         self.start_maintenance_timer()?;
+        if let Some(url) = self.config.bsc_ws_url.clone() {
+            anyhow::ensure!(
+                self.maintenance_clock.is_some(),
+                "BSC fill recovery requires the Native clock"
+            );
+            let observer = super::chain_logs::Observer {
+                checkpoint: self.bsc_checkpoint.clone(),
+                orders: self.orders.clone(),
+                evidence: self.fill_evidence.clone(),
+                recovery: self.settlement_recovery.clone(),
+                environment: self.config.session.environment(),
+                instruments: self.metadata.instruments.clone(),
+            };
+            self.tasks.spawn_named(
+                "predict-chain-fills",
+                observer.run(url, self.tasks.cancellation_token()),
+            )?;
+        }
         // Signing inputs are optional readiness, not execution connectivity.
         // Prepare signing inputs independently of account setup and wallet delivery.
         if self.config.submission_signer.is_some() {

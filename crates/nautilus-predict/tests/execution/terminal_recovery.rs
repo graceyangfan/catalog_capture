@@ -889,6 +889,9 @@ async fn recorded_rest_execution_survives_a_newer_wallet_terminal() {
         let partial = recorded_wallet_partial(&row);
         let mut terminal = recorded_remainder_rejection(&partial);
         terminal["type"] = json!(kind);
+        // This case exercises a terminal with no known execution at receipt. A
+        // cancel disclosing unapplied shares waits for REST settlement history.
+        terminal["details"]["quantityFilled"] = json!("0");
         terminal.as_object_mut().unwrap().remove("reason");
         private.wallet(terminal);
         let mut engine = submissions::engine(&cache);

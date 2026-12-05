@@ -7,6 +7,9 @@ account_id = "PREDICT-001"
 privy_credentials_file = "predict-node-privy.toml"
 environment = "mainnet"
 rpc_url = "https://bsc-dataseed.bnbchain.org"
+# Optional BSC OrderFilled hints for locally registered orders. The provider must
+# support eth_subscribe, finalized blocks and eth_getLogs over this connection.
+# bsc_ws_url = "wss://bsc-rpc.publicnode.com"
 # Submission and REST removal are independent opt-ins.
 submission_enabled = false
 orderbook_removal_enabled = false

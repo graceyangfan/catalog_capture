@@ -101,9 +101,21 @@ impl PredictAuthenticatedHttpClient {
         first: u32,
         max_pages: usize,
     ) -> anyhow::Result<Vec<PredictMatchData>> {
+        self.collect_order_matches(market_id, None, first, max_pages)
+            .await
+    }
+
+    pub(crate) async fn collect_order_matches(
+        &self,
+        market_id: Option<u64>,
+        order_hash: Option<alloy_primitives::B256>,
+        first: u32,
+        max_pages: usize,
+    ) -> anyhow::Result<Vec<PredictMatchData>> {
         pages("match", max_pages, |after| async move {
             let page = self
                 .request_matches(&PredictMatchesQuery {
+                    order_hash,
                     first: Some(first),
                     after: after.as_deref(),
                     market_id,

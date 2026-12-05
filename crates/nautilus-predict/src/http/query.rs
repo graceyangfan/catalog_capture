@@ -76,6 +76,8 @@ pub struct PredictPositionsQuery<'a> {
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PredictMatchesQuery<'a> {
+    #[serde(rename = "orderHashes", skip_serializing_if = "Option::is_none")]
+    pub order_hash: Option<alloy_primitives::B256>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]

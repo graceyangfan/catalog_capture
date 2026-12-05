@@ -317,7 +317,7 @@ async fn run_lifecycle(
         }
         private.state.remove_replies.lock().unwrap().push_back((
             200,
-            json!({"echoRemoved":true}),
+            json!({"echoCancelledStatus":true}),
             0,
         ));
     }

@@ -230,15 +230,12 @@ async fn batch_probe_case(mode: &str) -> Value {
             rows.borrow().iter().any(|r| r["type"] == "StrategyOnStart")
         })
         .await;
+        let mut valid_currency = None;
         if mode == "preflight" {
-            f.backing
-                .state
-                .orders_by_hash
-                .lock()
-                .unwrap()
-                .values_mut()
-                .next()
-                .unwrap()["data"]["currency"] = json!("invalid-currency");
+            let mut rows_by_hash = f.backing.state.orders_by_hash.lock().unwrap();
+            let row = rows_by_hash.values_mut().next().unwrap();
+            valid_currency = Some(row["data"]["currency"].take());
+            row["data"]["currency"] = json!("invalid-currency");
         }
 
         let socket_count = f.backing.state.sockets.lock().unwrap().len();
@@ -309,6 +306,10 @@ async fn batch_probe_case(mode: &str) -> Value {
             for row in f.backing.state.orders_by_hash.lock().unwrap().values_mut() {
                 if ids.contains(&row["data"]["id"]) {
                     row["data"]["status"] = json!("CANCELLED");
+                    // Preflight only needs a route. Later settlement reads need a valid order.
+                    if row["data"]["currency"] == "invalid-currency" {
+                        row["data"]["currency"] = valid_currency.take().unwrap();
+                    }
                 }
             }
         }

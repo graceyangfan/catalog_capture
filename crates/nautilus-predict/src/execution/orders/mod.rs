@@ -333,6 +333,7 @@ impl PredictExecutionClient {
             salt: U256::from(u128::from_be_bytes(cmd.command_id.as_bytes()) % 2_147_483_648),
             pending: Arc::clone(&self.pending_submissions),
             orders: Arc::clone(&self.orders),
+            fill_evidence: Arc::clone(&self.fill_evidence),
             rest_ids: Arc::clone(&self.rest_order_ids),
             account_refresh_required: Arc::clone(&self.account_refresh_required),
             account_sync: Arc::clone(&self.account_sync),

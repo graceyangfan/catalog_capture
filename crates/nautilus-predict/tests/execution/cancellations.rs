@@ -226,7 +226,8 @@ async fn removed_ack_preserves_confirmed_partial_fill_and_native_position() {
                         MessagingSwitchboard::portfolio_update_account(),
                         &state,
                     );
-                    unlocked = state.balances[0].locked == Money::from("0 USDT");
+                    unlocked = state.balances[0].locked == Money::from("0 USDT")
+                        && state.balances[0].total == Money::from("989.36 USDT");
                 }
                 _ => panic!("unexpected execution event"),
             }
@@ -974,67 +975,39 @@ async fn noop_cancel_does_not_start_an_adapter_owned_recovery_query() {
 }
 
 #[tokio::test]
-async fn route_lookup_terminal_is_published_without_remove_or_fill_queries() {
-    for (remote, expected) in [
-        ("CANCELLED", OrderStatus::Canceled),
-        ("EXPIRED", OrderStatus::Expired),
-    ] {
+async fn terminal_route_with_unverified_fills_keeps_original_order_until_reconciled() {
+    for remote in ["CANCELLED", "EXPIRED"] {
         let private = server(vec![]).await;
         let (mut client, mut rx, cache, _portfolio, own) = setup(&private).await;
-        private.state.orders.lock().unwrap().clear();
         let mut terminal = rest_order_data(remote, 1, OrderSide::Buy);
         terminal["amountFilled"] = json!("17000000000000000000");
-        private
-            .state
-            .orders
-            .lock()
-            .unwrap()
-            .push_back(json!({"success":true,"data":terminal}));
-        let callbacks = Rc::new(RefCell::new(Vec::new()));
-        let handler = nautilus_common::msgbus::TypedHandler::from({
-            let callbacks = callbacks.clone();
-            let cache = cache.clone();
-            let id = own.client_order_id();
-            move |event: &OrderEventAny| {
-                if event.client_order_id() == id {
-                    assert!(!matches!(event, OrderEventAny::CancelRejected(_)));
-                    if matches!(
-                        event,
-                        OrderEventAny::Canceled(_) | OrderEventAny::Expired(_)
-                    ) {
-                        assert_eq!(cache.borrow().order(&id).unwrap().status(), expected);
-                        callbacks.borrow_mut().push(event.event_type());
-                    }
-                }
-            }
-        });
-        let topic = nautilus_common::msgbus::switchboard::get_event_order_topic(own.strategy_id());
-        msgbus::subscribe_order_events(topic.into(), handler.clone(), None);
+        *private.state.orders.lock().unwrap() = [json!({"success":true,"data":terminal})].into();
         let before = private.state.order_requests.lock().unwrap().len();
         client.cancel_order(cancel(&own)).unwrap();
-        let mut engine = engine(&cache);
         timeout(Duration::from_secs(2), async {
-            while callbacks.borrow().is_empty() {
-                submissions::apply(&mut engine, &next(&mut rx).await);
+            while private.state.order_requests.lock().unwrap().len() == before {
+                tokio::task::yield_now().await
             }
         })
         .await
-        .expect("verified terminal lookup resolves the actual Native order");
-        assert_eq!(
-            private.state.order_requests.lock().unwrap().len(),
-            before + 1
-        );
-        assert!(private.state.removals.lock().unwrap().is_empty());
-        assert!(private.state.match_requests.lock().unwrap().is_empty());
+        .unwrap();
+        // Manual-clock host. No terminal callback may be emitted from the route lookup.
+        let mut engine = engine(&cache);
+        let _ = timeout(Duration::from_millis(180), async {
+            while let Some(event) = rx.recv().await {
+                assert!(matches!(event, ExecutionEvent::Account(_)));
+                submissions::apply(&mut engine, &event);
+            }
+        })
+        .await;
         assert!(
-            cache
+            !cache
                 .borrow()
                 .order(&own.client_order_id())
                 .unwrap()
-                .filled_qty()
-                .is_zero()
+                .is_closed()
         );
-        msgbus::unsubscribe_order_events(topic.into(), &handler);
+        assert!(private.state.removals.lock().unwrap().is_empty());
         client.disconnect().await.unwrap();
     }
 }
