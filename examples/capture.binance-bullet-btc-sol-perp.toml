@@ -1,0 +1,149 @@
+# BTC/SOL perpetual research: Binance factors and Bullet execution-market data.
+# Public mainnet data only. Required features: venue-binance,venue-bullet.
+# Binance: depth=50 selects @depth@0ms full diff-depth, not a 50-level cap.
+# Bullet: explicit top-20 L2, aggregate trades, mark and confirmed/estimated funding.
+# OI and funding estimates are sampled every five seconds, not venue push SLAs.
+
+[runtime]
+capture_seconds = 0
+shutdown_timeout_secs = 20
+delay_post_stop_secs = 2
+node_name = "CAPTURE-BINANCE-BULLET-BTC-SOL-PERP"
+
+[runtime.metrics]
+enabled = true
+bind_addr = "127.0.0.1"
+port = 19108
+
+[output]
+catalog_uri = "file://./data/binance-bullet-btc-sol-perp"
+compression = "snappy"
+layout_compatibility = "rust_canonical_only"
+flush_rows = 5000
+flush_interval_ms = 1000
+max_buffer_bytes = 33554432
+max_total_buffer_bytes = 134217728
+queue_capacity = 10000
+overflow_policy = "fail_fast"
+
+[output.lifecycle]
+mode = "segment"
+
+[output.lifecycle.segment]
+row_group_rows = 20000
+
+[output.lifecycle.durability]
+sync_interval_ms = 1000
+
+[output.lifecycle.seal]
+enabled = true
+schedule = "00:00"
+timezone = "UTC"
+interval_secs = 3600
+
+[[venues]]
+id = "binance_usdm"
+kind = "binance_futures"
+environment = "live"
+product_type = "usd_m"
+
+[[venues]]
+id = "bullet_main"
+kind = "bullet"
+environment = "mainnet"
+
+[[capture.instruments]]
+instrument_id = "BTCUSDT-PERP.BINANCE"
+
+[[capture.book_deltas]]
+instrument_id = "BTCUSDT-PERP.BINANCE"
+book_type = "L2_MBP"
+depth = 50
+
+[[capture.trades]]
+instrument_id = "BTCUSDT-PERP.BINANCE"
+
+[[capture.mark_prices]]
+instrument_id = "BTCUSDT-PERP.BINANCE"
+
+[[capture.index_prices]]
+instrument_id = "BTCUSDT-PERP.BINANCE"
+
+[[capture.custom_data_requests]]
+type_name = "BinanceFuturesOpenInterest"
+interval_secs = 5
+request_timeout_secs = 15
+[capture.custom_data_requests.metadata]
+instrument_id = "BTCUSDT-PERP.BINANCE"
+
+[[capture.instruments]]
+instrument_id = "SOLUSDT-PERP.BINANCE"
+
+[[capture.book_deltas]]
+instrument_id = "SOLUSDT-PERP.BINANCE"
+book_type = "L2_MBP"
+depth = 50
+
+[[capture.trades]]
+instrument_id = "SOLUSDT-PERP.BINANCE"
+
+[[capture.mark_prices]]
+instrument_id = "SOLUSDT-PERP.BINANCE"
+
+[[capture.index_prices]]
+instrument_id = "SOLUSDT-PERP.BINANCE"
+
+[[capture.custom_data_requests]]
+type_name = "BinanceFuturesOpenInterest"
+interval_secs = 5
+request_timeout_secs = 15
+[capture.custom_data_requests.metadata]
+instrument_id = "SOLUSDT-PERP.BINANCE"
+
+[[capture.instruments]]
+instrument_id = "BTC-USD-PERP.BULLET"
+
+[[capture.book_deltas]]
+instrument_id = "BTC-USD-PERP.BULLET"
+book_type = "L2_MBP"
+depth = 20
+
+[[capture.trades]]
+instrument_id = "BTC-USD-PERP.BULLET"
+
+[[capture.mark_prices]]
+instrument_id = "BTC-USD-PERP.BULLET"
+
+[[capture.funding_rates]]
+instrument_id = "BTC-USD-PERP.BULLET"
+
+[[capture.custom_data_requests]]
+type_name = "BulletFundingEstimate"
+interval_secs = 5
+request_timeout_secs = 10
+[capture.custom_data_requests.metadata]
+instrument_id = "BTC-USD-PERP.BULLET"
+
+[[capture.instruments]]
+instrument_id = "SOL-USD-PERP.BULLET"
+
+[[capture.book_deltas]]
+instrument_id = "SOL-USD-PERP.BULLET"
+book_type = "L2_MBP"
+depth = 20
+
+[[capture.trades]]
+instrument_id = "SOL-USD-PERP.BULLET"
+
+[[capture.mark_prices]]
+instrument_id = "SOL-USD-PERP.BULLET"
+
+[[capture.funding_rates]]
+instrument_id = "SOL-USD-PERP.BULLET"
+
+[[capture.custom_data_requests]]
+type_name = "BulletFundingEstimate"
+interval_secs = 5
+request_timeout_secs = 10
+[capture.custom_data_requests.metadata]
+instrument_id = "SOL-USD-PERP.BULLET"
