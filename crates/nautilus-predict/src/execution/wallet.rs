@@ -98,6 +98,12 @@ impl WalletReportContext {
                             .request(order.client_order_id(), trade);
                     }
                 }
+                PredictWalletEventKind::OrderCancelled { .. } => {
+                    self.settlement_recovery
+                        .lock()
+                        .expect("settlement recovery poisoned")
+                        .request_gap(order.client_order_id());
+                }
                 _ => {
                     self.pending
                         .lock()
@@ -133,6 +139,7 @@ impl WalletReportContext {
         let needs_fills = matches!(
             event.kind,
             PredictWalletEventKind::OrderTransactionSuccess { .. }
+                | PredictWalletEventKind::OrderCancelled { .. }
                 | PredictWalletEventKind::OrderNotAccepted { .. }
         );
         let (order, mut evidence) = self.order_snapshot(id)?;
@@ -193,7 +200,12 @@ impl WalletReportContext {
                 normalize: true,
                 allow_share_fees: *allow_share_fees,
             },
-        )?
+        )
+        .inspect_err(|error| {
+            if error.is::<super::recovery::HistoryPending>() {
+                evidence.defer_wallet_cancel(id, event);
+            }
+        })?
         else {
             drop(evidence);
             self.matching(
@@ -255,6 +267,15 @@ impl WalletReportContext {
             drop(evidence);
             self.settlement(event, &order, connection_epoch, received)?;
         } else {
+            if let ExecutionReport::Order(status) = &report
+                && status.order_status == OrderStatus::Canceled
+            {
+                evidence.validate_cancel(status, &Default::default())?;
+                evidence.clear_wallet_cancel(id);
+                if confirmed.as_decimal() >= order.submitted_quantity().as_decimal() {
+                    return Ok(());
+                }
+            }
             drop(evidence);
             self.lifecycle(report, &order, received)?;
         }
@@ -644,6 +665,32 @@ async fn consume(
             } => {
                 let result =
                     context.process_wallet(&event, connection_epoch, received, &wallet_epoch);
+                // If the missing settlement arrives on this socket, deliver the
+                // saved cancellation after it, using the same identity and quantity
+                // checks. REST recovery remains available if either message is lost.
+                if result.is_ok()
+                    && matches!(
+                        event.kind,
+                        PredictWalletEventKind::OrderTransactionSuccess { .. }
+                            | PredictWalletEventKind::OrderTransactionFailed { .. }
+                    )
+                {
+                    let id = VenueOrderId::new(format!("{:#x}", event.order.order_hash));
+                    let deferred = context
+                        .fill_evidence
+                        .lock()
+                        .expect("fill evidence poisoned")
+                        .deferred_wallet_cancel(id);
+                    if let Some(cancel) = deferred
+                        && let Err(error) =
+                            context.process_wallet(&cancel, connection_epoch, None, &wallet_epoch)
+                    {
+                        context.request_recovery(&cancel);
+                        log::debug!(
+                            "Predict wallet cancellation still awaits reconciliation: {error}"
+                        );
+                    }
+                }
                 if let Err(error) = result {
                     // Missing external context and contradictory evidence request a refresh,
                     // but never kill the consumer needed to reconcile subsequent own events.

@@ -345,6 +345,16 @@ pub(super) async fn remove_orders(
             json!({"success":true,"removed":[ids[0].clone()],"noop":[],"rejected":ids[1..].to_vec()})
         };
     }
+    if reply["echoCancelledStatus"] == true {
+        // Opt-in scenario with an independent terminal row visible to GET by hash.
+        let ids = request["data"]["ids"].as_array().unwrap();
+        for row in state.orders_by_hash.lock().unwrap().values_mut() {
+            if ids.contains(&row["data"]["id"]) {
+                row["data"]["status"] = json!("CANCELLED");
+            }
+        }
+        reply = json!({"echoRemoved": true});
+    }
     if reply["echoRemoved"] == true {
         reply = json!({"success":true,"removed":request["data"]["ids"],"noop":[]});
     }
@@ -628,6 +638,19 @@ pub(super) async fn server(pages: Vec<Value>) -> Server {
 }
 
 impl Server {
+    pub(super) async fn after_remove(&self, count: usize) {
+        super::exit_orders::barrier("venue returned the removal receipt", || {
+            self.state.removed_times.lock().unwrap().len() >= count
+        })
+        .await;
+    }
+
+    pub(super) async fn confirm_cancel(&self, mut wallet_order: Value, count: usize) {
+        self.after_remove(count).await;
+        wallet_order["type"] = json!("orderCancelled");
+        self.wallet(wallet_order);
+    }
+
     pub(super) fn wallet(&self, data: Value) {
         self.state
             .sockets

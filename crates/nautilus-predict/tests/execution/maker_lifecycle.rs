@@ -23,7 +23,8 @@ enum Scenario {
     WalletRejected,
     CancelRejected,
     RemovalLocked,
-    HttpConfirmed,
+    RestConfirmed,
+    FilledAfterRemoval,
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -57,8 +58,13 @@ async fn rust_strategy_livenode_removal_lock_does_not_replace_live_maker() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn rust_strategy_livenode_verified_http_removal_allows_replacement_without_wallet_cancel() {
-    run(Scenario::HttpConfirmed).await;
+async fn rust_strategy_livenode_rest_terminal_allows_replacement_without_wallet_cancel() {
+    run(Scenario::RestConfirmed).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn removed_then_full_fill_never_cancels_or_replaces_original_order() {
+    run(Scenario::FilledAfterRemoval).await;
 }
 
 async fn run(scenario: Scenario) {
@@ -163,7 +169,7 @@ async fn run(scenario: Scenario) {
     .unwrap();
     let duplicates = matches!(
         scenario,
-        Scenario::CapturedDuplicates | Scenario::GtdDuplicates | Scenario::HttpConfirmed
+        Scenario::CapturedDuplicates | Scenario::GtdDuplicates | Scenario::RestConfirmed
     );
     let count = if duplicates { 2 } else { 1 };
     // A causal barrier keeps the removal request unresolved while Native's
@@ -254,12 +260,14 @@ async fn run(scenario: Scenario) {
             }
             let mut row = rest_row(&body, "OPEN");
             row["id"] = wallet[index * 2]["orderId"].clone();
+            let hash = body["data"]["order"]["hash"].as_str().unwrap().to_owned();
             private
                 .state
-                .orders
+                .orders_by_hash
                 .lock()
                 .unwrap()
-                .push_back(json!({"success":true,"data":row}));
+                .insert(hash.clone(), json!({"success":true,"data":row}));
+            *private.state.match_snapshot.lock().unwrap() = Some(vec![]);
             private.wallet(accepted.clone());
             if duplicates {
                 private.wallet(accepted);
@@ -311,14 +319,51 @@ async fn run(scenario: Scenario) {
                 handle.stop();
                 return;
             }
-            if scenario != Scenario::HttpConfirmed {
-                // Race a real cancellation shape and its duplicate with the HTTP removal reply.
+            if matches!(
+                scenario,
+                Scenario::RestConfirmed | Scenario::FilledAfterRemoval
+            ) {
+                private.after_remove(index + 1).await;
+                let cache = shared_cache.borrow();
+                assert_eq!(
+                    cache.orders_open(None, None, None, None, None)[0].status(),
+                    OrderStatus::PendingCancel
+                );
+                assert_eq!(observed.borrow().canceled, index);
+                assert_eq!(private.state.creations.lock().unwrap().len(), index + 1);
+                drop(cache);
+                if scenario == Scenario::FilledAfterRemoval {
+                    let mut fill = super::exit_orders::settlement(
+                        &body,
+                        2,
+                        100,
+                        100,
+                        "0.01",
+                        "matched-before-remove",
+                        true,
+                    );
+                    fill["orderId"] = wallet[index * 2]["orderId"].clone();
+                    private.wallet(fill.clone());
+                    private.wallet(fill);
+                    super::exit_orders::barrier("original full fill reached strategy", || {
+                        observed.borrow().fills == 1
+                    })
+                    .await;
+                    handle.stop();
+                } else {
+                    private
+                        .state
+                        .orders_by_hash
+                        .lock()
+                        .unwrap()
+                        .get_mut(&hash)
+                        .unwrap()["data"]["status"] = json!("CANCELLED");
+                }
+            } else {
                 let canceled = bind(&wallet[index * 2 + 1]);
                 private.wallet(canceled.clone());
                 private.wallet(canceled);
             }
-            // HttpConfirmed intentionally has no wallet cancellation: the verified
-            // removed partition must drive Native cancellation and permit replacement.
         }
     };
     let deadline = async {
@@ -338,6 +383,22 @@ async fn run(scenario: Scenario) {
     let observed = observed.borrow();
     assert!(observed.snapshots > 0);
     assert_eq!(observed.submitted, count);
+    if scenario == Scenario::FilledAfterRemoval {
+        assert_eq!(observed.canceled, 0);
+        assert_eq!(observed.fills, 1);
+        assert_eq!(private.state.creations.lock().unwrap().len(), 1);
+        let cache = live.kernel().cache.borrow();
+        let orders = cache.orders(None, None, None, None, None);
+        assert_eq!(orders.len(), 1);
+        assert_eq!(orders[0].status(), OrderStatus::Filled);
+        assert_eq!(orders[0].filled_qty(), Quantity::from(100));
+        assert_eq!(
+            cache.positions_open(None, None, None, None, None)[0].quantity,
+            Quantity::from(100)
+        );
+        public_task.abort();
+        return;
+    }
     assert_eq!(observed.fills, 0);
     assert_eq!(observed.position_events, 0);
     assert_eq!(observed.last_cash_total, Some(total));

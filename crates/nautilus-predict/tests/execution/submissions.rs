@@ -1747,6 +1747,7 @@ async fn initial_nonce_read_does_not_gate_connect_cancel_fill_or_cross_disconnec
     client
         .cancel_order(super::cancellations::cancel(&old))
         .unwrap();
+    server.confirm_cancel(event("orderCancelled", 1), 1).await;
     timeout(Duration::from_secs(2), async {
         while callbacks.borrow().is_empty() {
             apply(&mut engine, &next(&mut rx).await);

@@ -691,6 +691,12 @@ pub(super) async fn run_exit_case(
             .await;
             cancel_gate.notify_one();
             if !full_race {
+                private
+                    .confirm_cancel(
+                        wire_event(&maker, "orderCancelled", 1, Decimal::from(size)),
+                        1,
+                    )
+                    .await;
                 barrier("line 258", || {
                     private.state.creations.lock().unwrap().len() == 2
                 })

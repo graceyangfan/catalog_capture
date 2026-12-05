@@ -549,6 +549,10 @@ fn finish(
             grouped.get(&id).map_or(&[], Vec::as_slice),
             now,
         )?;
+        evidence
+            .lock()
+            .expect("fill evidence poisoned")
+            .validate_cancel(&report, &ids)?;
         reports.push(report);
     }
     reports.sort_by_key(|r| r.venue_order_id);

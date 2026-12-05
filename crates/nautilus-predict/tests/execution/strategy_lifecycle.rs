@@ -828,6 +828,12 @@ async fn run(case: Case, from_saved: bool) -> Value {
                 })
                 .await;
                 gate.notify_one();
+                private
+                    .confirm_cancel(
+                        wire_event(&entry, "orderCancelled", 1, Decimal::from(200)),
+                        1,
+                    )
+                    .await;
                 barrier("entry remainder canceled", || {
                     cache
                         .borrow()
@@ -1232,6 +1238,13 @@ async fn run(case: Case, from_saved: bool) -> Value {
                         books.push(book(&private, &public, "0.008", saved.as_ref()));
                     } else {
                         gate.notify_one();
+                        let removals = private.state.removals.lock().unwrap().len();
+                        private
+                            .confirm_cancel(
+                                wire_event(&maker, "orderCancelled", 1, Decimal::from(46)),
+                                removals,
+                            )
+                            .await;
                     }
                     if case == Case::DefaultReduceOnly {
                         barrier("native default reduce-only denial callback", || {

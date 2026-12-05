@@ -30,12 +30,13 @@ use nautilus_model::{
 };
 use rust_decimal::Decimal;
 
-use crate::execution::{context, parse};
 use crate::{
     common::parse::{decimal_to_wei, floor_wei_quantity},
     execution::{
+        context,
         context::WorkerOrder,
         observations::{PredictSettlementStatus, PredictSettlementUpdate},
+        parse,
     },
     http::account_models::PredictFeeType,
     websocket::private_messages::{
@@ -113,6 +114,7 @@ pub(super) struct FillEvidence {
     // Native owns applied allocations; its owner retention/purge also bounds these facts.
     entries: ahash::AHashMap<TradeId, BufferedFill>,
     pub notifications: SettlementNotifications,
+    deferred_cancels: ahash::AHashMap<VenueOrderId, PredictWalletEvent>,
     by_order: ahash::AHashMap<VenueOrderId, OrderEvidence>,
     queued: ahash::AHashMap<VenueOrderId, HashMap<TradeId, Option<nautilus_core::UnixNanos>>>,
 }
@@ -289,6 +291,43 @@ fn same_facts(left: &BufferedFill, right: &BufferedFill) -> bool {
 }
 
 impl FillEvidence {
+    pub fn defer_wallet_cancel(&mut self, hash: VenueOrderId, event: &PredictWalletEvent) {
+        if self.deferred_cancels.get(&hash).is_none_or(|prev| {
+            prev.order.details.quantity_filled < event.order.details.quantity_filled
+        }) {
+            self.deferred_cancels.insert(hash, event.clone());
+        }
+    }
+
+    pub fn deferred_wallet_cancel(&self, hash: VenueOrderId) -> Option<PredictWalletEvent> {
+        self.deferred_cancels.get(&hash).cloned()
+    }
+
+    pub fn clear_wallet_cancel(&mut self, hash: VenueOrderId) {
+        self.deferred_cancels.remove(&hash);
+    }
+
+    // A WS cancellation can report more executed shares than the local OMS has
+    // received. A subsequent stale REST row must not erase that observation.
+    pub fn validate_cancel(
+        &self,
+        report: &nautilus_model::reports::OrderStatusReport,
+        trades: &HashSet<TradeId>,
+    ) -> anyhow::Result<()> {
+        let hash = report.venue_order_id;
+        if report.order_status == nautilus_model::enums::OrderStatus::Canceled
+            && (self.deferred_cancels.get(&hash).is_some_and(|event| {
+                event.order.details.quantity_filled > report.filled_qty.as_decimal()
+            }) || self
+                .notifications
+                .pending_for_order(hash)
+                .any(|id| !trades.contains(&id)))
+        {
+            return Err(super::recovery::HistoryPending.into());
+        }
+        Ok(())
+    }
+
     /// Recovery's cross-IO comparison snapshot contains only relevant raw facts,
     /// not another account's orders or custom-data notification/queue state.
     #[cfg(test)]
@@ -312,6 +351,7 @@ impl FillEvidence {
     pub fn retire_orders(&mut self, retired: &HashSet<VenueOrderId>) {
         self.notifications.retire_orders(retired);
         for hash in retired {
+            self.deferred_cancels.remove(hash);
             self.queued.remove(hash);
             if let Some(ids) = self.by_order.remove(hash) {
                 for id in ids.ids {
@@ -902,13 +942,19 @@ impl SettlementNotifications {
         self.by_order.get(&owner).map_or(0, HashSet::len)
     }
     pub fn has_pending(&self, owner: VenueOrderId) -> bool {
-        self.by_order.get(&owner).is_some_and(|ids| {
-            ids.iter().any(|id| {
+        self.pending_for_order(owner).next().is_some()
+    }
+    pub fn pending_for_order(&self, owner: VenueOrderId) -> impl Iterator<Item = TradeId> + '_ {
+        self.by_order
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|id| {
                 self.entries
                     .get(id)
                     .is_some_and(|entry| !entry.applied && entry.terminal.is_none())
             })
-        })
     }
     pub fn applied(&mut self, id: TradeId) {
         if let Some(entry) = self.entries.get_mut(&id) {

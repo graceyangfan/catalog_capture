@@ -212,27 +212,17 @@ async fn missed_success(scenario: Scenario) {
     canceled["type"] = json!("orderCancelled");
     if wallet_first {
         venue.wallet(canceled.clone());
-    }
-    loop {
-        let incoming = next(&mut rx).await;
-        let done = matches!(&incoming,ExecutionEvent::Order(OrderEventAny::Canceled(e)) if e.client_order_id==owner);
-        submissions::apply(&mut engine, &incoming);
-        if done {
-            break;
-        }
-    }
-    if wallet_first {
+        wallet_processed(&venue).await;
         gate.notify_one();
-    } else if !lost_both {
+    }
+    venue.after_remove(1).await;
+    if !wallet_first && !lost_both {
         venue.wallet(canceled);
     }
     if !lost_both {
         wallet_barrier(&venue, &mut engine, &mut rx, &wire).await;
     }
-    assert_eq!(
-        cache.borrow().order(&owner).unwrap().status(),
-        OrderStatus::Canceled
-    );
+    assert!(!cache.borrow().order(&owner).unwrap().is_closed());
     assert!(
         cache
             .borrow()
@@ -249,15 +239,6 @@ async fn missed_success(scenario: Scenario) {
     // The exchange settles during the gap. The stream only sends NEW events after resubscription.
     if !lost_both {
         reconnect(&venue).await;
-    }
-    if lost_both {
-        row["status"] = json!("CANCELLED");
-        venue
-            .state
-            .order_replies
-            .lock()
-            .unwrap()
-            .push_back((200, json!({"success":true,"data":row})));
     }
     row["status"] = json!("FILLED");
     row["amountFilled"] = json!(GROSS);
@@ -335,7 +316,7 @@ async fn missed_success(scenario: Scenario) {
                 .iter()
                 .filter(|e| matches!(e, OrderEventAny::Canceled(_)))
                 .count(),
-            1
+            0
         );
         let fills: Vec<_> = events
             .iter()

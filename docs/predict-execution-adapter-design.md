@@ -172,9 +172,11 @@ does not change execution outcome. See the [maker contract](reference/predict-va
 Commands proven not sent publish CancelDenied. Denials and venue rejections carry
 the initiating command ID as causation_id.
 
-A definitive `removed` partition or wallet cancellation publishes Canceled without
-waiting for fills or account refresh. A lock-window `rejected` partition publishes
-CancelRejected and preserves the order. `noop`, timeout and lost responses leave
+A `removed` partition confirms removal from the book. The adapter retains the
+pending cancel and requests Native reconciliation by original order hash. Wallet
+cancellation or REST CANCELLED closes the unfilled remainder once outstanding
+matches are accounted for. A fully filled limit order ends as Filled. A lock-window
+`rejected` partition publishes CancelRejected and preserves the order. `noop`, timeout and lost responses leave
 outcome unresolved. HTTP 200 alone does not prove cancellation.
 
 Submitted-order cancellation uses existing correlation until the route/ownership
@@ -196,7 +198,8 @@ fills or pending risk ownership. It does not assert that the venue removed an or
 | --- | --- |
 | Create 201 receipt | Routing/optional receipt metadata; no acceptance assertion |
 | Owned Accepted | Immediate Accepted |
-| Owned Canceled / Expired | Immediate terminal lifecycle event; no trade-history wait |
+| Wallet cancellation | Close the remainder once known matches and reported fills are accounted for |
+| Wallet expiry | Publish Expired on receipt |
 | noMarketMatch / rejectedPostOnly, no confirmed/reported fill or pending settlement | Rejected with the venue reason |
 | Rejection with confirmed/reported/pending execution, any rejectedDuplicate or unknown reason | Immediate rejection observation; retain Native state and request independent order status |
 | Transaction Submitted / Failed | Optional settlement CustomData; no economic fill |
@@ -341,12 +344,12 @@ cannot release a real venue reservation.
 Native owns recovery scheduling and report admission. Predict implements the
 current `ExecutionReportTask` collection/finalization API. IO runs on owned worker
 inputs; Cache-dependent finalization runs on the core thread. Target collection
-can publish an already verified terminal lifecycle fact through the emitter before
-reading trades. It does not mutate Cache from the worker. Report collection never
+can publish a verified expiry before reading trades. A cancellation reporting
+executions travels with the verified fills through Native reconciliation. It does not mutate Cache from the worker. Report collection never
 serializes submit/cancel or wallet callbacks behind its network waits.
 
 An ordinary target query uses one order GET and reads market-scoped matches for
-nonzero reported fills. Pending settlements and wallet gaps also read matches
+nonzero reported fills. Pending cancels, pending settlements and wallet gaps also read matches
 when the order GET reports zero. Recovery serializes reads for the same owner.
 The Native clock schedules recovery. Overlapping results use current Native ownership and standard
 trade deduplication; a stale OPEN snapshot cannot reopen a confirmed canceled order. No second status GET requires the venue to remain unchanged.

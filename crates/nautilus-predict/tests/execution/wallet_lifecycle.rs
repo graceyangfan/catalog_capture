@@ -663,7 +663,7 @@ async fn wallet_message_market_and_outcome_must_match_native_order() {
 }
 
 #[tokio::test]
-async fn wallet_terminal_callback_precedes_missing_fill_without_http_or_fabricated_inventory() {
+async fn wallet_cancel_with_missing_fill_closes_after_fill_without_an_http_round_trip() {
     for (kind, expected) in [
         ("orderCancelled", OrderStatus::Canceled),
         ("orderExpired", OrderStatus::Expired),
@@ -693,11 +693,14 @@ async fn wallet_terminal_callback_precedes_missing_fill_without_http_or_fabricat
                     let cache = cache.borrow();
                     let order = cache.order(&event.client_order_id()).unwrap();
                     assert_eq!(order.status(), expected);
-                    assert!(
-                        order.filled_qty().is_zero(),
-                        "terminal callback cannot invent the missing fill"
+                    assert_eq!(
+                        order.filled_qty(),
+                        Quantity::from(if expected == OrderStatus::Canceled {
+                            17
+                        } else {
+                            0
+                        })
                     );
-                    assert!(cache.positions(None, None, None, None, None).is_empty());
                     callbacks.borrow_mut().push(event.event_type());
                 }
             }
@@ -707,12 +710,20 @@ async fn wallet_terminal_callback_precedes_missing_fill_without_http_or_fabricat
         let mut terminal = event(kind, 1);
         terminal["details"]["quantityFilled"] = json!("17");
         server.wallet(terminal);
-        let ExecutionEvent::Order(terminal) = next(&mut rx).await else {
-            panic!("confirmed terminal fact must arrive before any fill or query");
-        };
         let mut engine = super::cancellations::engine(&cache);
-        engine.process(&terminal);
-        assert_eq!(callbacks.borrow().len(), 1);
+        if expected == OrderStatus::Expired {
+            let ExecutionEvent::Order(terminal) = next(&mut rx).await else {
+                panic!("wallet expiry");
+            };
+            engine.process(&terminal);
+        } else {
+            wallet_processed(&server).await;
+            assert!(rx.try_recv().is_err());
+            // A stale duplicate with a lower cumulative cannot release the remainder.
+            server.wallet(event(kind, 1));
+            wallet_processed(&server).await;
+            assert!(rx.try_recv().is_err());
+        }
         assert!(server.state.order_requests.lock().unwrap().is_empty());
         assert!(server.state.match_requests.lock().unwrap().is_empty());
         assert!(server.state.requests.lock().unwrap().is_empty());
@@ -737,6 +748,13 @@ async fn wallet_terminal_callback_precedes_missing_fill_without_http_or_fabricat
                 .quantity,
             Quantity::from(17)
         );
+        if expected == OrderStatus::Canceled {
+            let ExecutionEvent::Order(terminal @ OrderEventAny::Canceled(_)) = next(&mut rx).await
+            else {
+                panic!("deferred wallet cancellation");
+            };
+            engine.process(&terminal);
+        }
         assert_eq!(callbacks.borrow().len(), 1);
         msgbus::unsubscribe_order_events(topic.into(), &handler);
         client.disconnect().await.unwrap();

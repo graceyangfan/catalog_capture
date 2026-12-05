@@ -38,11 +38,10 @@ use nautilus_model::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::execution::{account, context, orders};
 use crate::{
     config::PredictAccountStateMode,
     execution::{
-        PredictExecutionClient, orders::classify_http_command_failure,
+        PredictExecutionClient, context, orders, orders::classify_http_command_failure,
         parse::validate_rest_order_terms,
     },
     http::{
@@ -355,7 +354,7 @@ impl PredictExecutionClient {
             venue_id,
             hash,
             rest_ids: Arc::clone(&self.rest_order_ids),
-            account_sync: Arc::clone(&self.account_sync),
+            pending: Arc::clone(&self.pending_submissions),
             healthy: Arc::clone(&self.healthy),
             factory: OrderEventFactory::new(
                 self.core.trader_id,
@@ -384,7 +383,7 @@ struct CancelWorker {
     venue_id: VenueOrderId,
     hash: B256,
     rest_ids: orders::RestOrderIds,
-    account_sync: Arc<account::AccountSync>,
+    pending: orders::PendingSubmissions,
     healthy: Arc<AtomicBool>,
     factory: OrderEventFactory,
     emitter: ExecutionEventEmitter,
@@ -438,6 +437,14 @@ impl CancelWorker {
             .cloned()
             .filter(|order| order.client_order_id() == self.client_order_id)
     }
+    fn request_status(&self) {
+        self.pending
+            .lock()
+            .expect("order requests poisoned")
+            .order_status_requests
+            .insert(self.client_order_id);
+    }
+
     fn resolve(
         &self,
         guard: &mut CancelGuard,
@@ -472,7 +479,7 @@ impl CancelWorker {
         );
     }
 
-    async fn preflight(&self) -> Result<Option<U256>, CommandFailure> {
+    async fn preflight(&self, guard: &mut CancelGuard) -> Result<Option<U256>, CommandFailure> {
         if !self.session_active() {
             return Err(CommandFailure::not_sent(
                 "Predict cancellation generation stopped",
@@ -518,27 +525,12 @@ impl CancelWorker {
                 "Predict cancellation generation stopped",
             ));
         }
-        if matches!(
-            row.status,
-            PredictOrderStatus::Cancelled | PredictOrderStatus::Expired
-        ) {
-            let now = self.clock.get_time_ns();
-            let event = if row.status == PredictOrderStatus::Cancelled {
-                order.canceled(&self.factory, Some(self.venue_id), now, now)
-            } else {
-                order.expired(&self.factory, Some(self.venue_id), now, now)
-            };
-            self.emitter
-                .try_send_order_event(event)
-                .map_err(|e| CommandFailure::NotSent(e.to_string()))?;
-            self.account_sync
-                .confirm_terminal(self.venue_id, Some(self.client_order_id));
-            return Ok(None);
-        }
         if row.status != PredictOrderStatus::Open {
-            return Err(CommandFailure::not_sent(
-                "Predict cancel preflight order is not OPEN; reconciliation required",
-            ));
+            guard.retain = true;
+            // Query the final status and its executions together before releasing
+            // the remainder. A cancel racing a completed fill needs no write.
+            self.request_status();
+            return Ok(None);
         }
         if !self.session_active() {
             return Err(CommandFailure::not_sent(
@@ -555,7 +547,7 @@ impl CancelWorker {
     }
 
     async fn execute(&self, guard: &mut CancelGuard) -> Result<(), CommandFailure> {
-        let Some(id) = self.preflight().await? else {
+        let Some(id) = self.preflight(guard).await? else {
             return Ok(());
         };
         guard.retain = true;
@@ -580,12 +572,6 @@ impl CancelWorker {
         let order = self.current_order().ok_or_else(|| {
             CommandFailure::ambiguous("Predict cancel lost native context after transmission")
         })?;
-        if self.session_active() && receipt.removed.contains(&id.to_string()) {
-            // A late definitive receipt also resolves an earlier Native-only
-            // terminal state, without publishing a duplicate order event.
-            self.account_sync
-                .confirm_terminal(self.venue_id, Some(self.client_order_id));
-        }
         if order.is_closed() {
             guard.retain = false;
             return Ok(());
@@ -596,24 +582,22 @@ impl CancelWorker {
                 "Predict removal rejected during the market removal lock window".into(),
             ));
         }
-        // REST receipts are valid during a WS gap. Only the owning task generation
-        // and current Native order constrain publication of a definitive result.
         if !self.session_active() {
             return Err(CommandFailure::ambiguous(
                 "Predict cancellation generation stopped after transmission",
             ));
         }
         if receipt.removed.contains(&id) {
-            let now = self.clock.get_time_ns();
-            let event = order.canceled(&self.factory, Some(self.venue_id), now, now);
-            self.emitter.try_send_order_event(event).map_err(|_| {
-                self.healthy.store(false, Ordering::Release);
-                CommandFailure::ambiguous(
-                    "Predict removal acknowledged but native event channel is closed",
-                )
-            })?;
-            // Keep ownership until ExecutionEngine publishes its terminal event. Otherwise a
-            // duplicate command could be sent while the acknowledgement is still queued.
+            // Predict confirms removal from the book, without reporting settled or
+            // still-matched quantity. Keep PendingCancel and its reservation until
+            // the wallet or a signed-hash status query resolves the original order.
+            // Live 2026-12-04 UTC: order 10118708783 filled in the 07:21:45.550
+            // BSC block, before our 07:21:45.657 cancel request. Native saw Canceled
+            // at .717 and the fill at 07:26:26.848. The raw remove reply was not
+            // retained, so the incident establishes the race, not its HTTP partition.
+            // BSC receipt, OrderFilled log 429:
+            // https://bscscan.com/tx/0x85b4945201f1bc2451527c870f051fee961eea004f897db11c71f858a6625ab4#eventlog
+            self.request_status();
             Ok(())
         } else {
             // A noop may mean filled, already cancelled or still unresolved.
@@ -629,7 +613,7 @@ impl CancelWorker {
 async fn execute_batch(entries: Vec<(CancelWorker, CancelGuard)>) {
     futures_util::stream::iter(entries)
         .map(|(worker, mut guard)| async move {
-            match tokio::time::timeout(worker.timeout, worker.preflight()).await {
+            match tokio::time::timeout(worker.timeout, worker.preflight(&mut guard)).await {
                 Ok(Ok(Some(id))) => Some((worker, guard, id)),
                 Ok(Ok(None)) => None,
                 result => {

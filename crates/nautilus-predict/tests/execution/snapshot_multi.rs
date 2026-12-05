@@ -216,7 +216,7 @@ async fn run_case(denied: bool, saved: Option<&Value>, local: bool) -> Value {
         })
         .await;
         let other = request(&backing, "22", "10000000000000000");
-        accept(&backing, &other, saved, &mut wallet);
+        let other_ack = accept(&backing, &other, saved, &mut wallet);
         barrier("companion native accepted", || {
             count(&companion, "on_order_accepted") == 1 && locked(&cache) == Decimal::ONE
         })
@@ -236,6 +236,7 @@ async fn run_case(denied: bool, saved: Option<&Value>, local: bool) -> Value {
         let before_query_reads = open_reads(&backing);
         let first = request(&backing, "11", "10000000000000000");
         let old_ack = accept(&backing, &first, saved, &mut wallet);
+        backing.confirm_cancel(old_ack.clone(), 1).await;
         barrier("target canceled and account query blocked", || {
             count(&target, "query_account") == 1
                 && rpc_gate.blocked.load(Ordering::Acquire) > 0
@@ -335,7 +336,8 @@ async fn run_case(denied: bool, saved: Option<&Value>, local: bool) -> Value {
             assert_eq!(locked(&cache), Decimal::ONE);
             checkpoints.push(json!({"phase":"replacement_reserved","account":balance(&cache)}));
             let second = request(&backing, "11", "11000000000000000");
-            accept(&backing, &second, saved, &mut wallet);
+            let ack = accept(&backing, &second, saved, &mut wallet);
+            backing.confirm_cancel(ack, 2).await;
             barrier("replacement canceled but companion stays open", || {
                 count(&target, "on_order_canceled") == 2 && locked(&cache) == Decimal::ONE
             })
@@ -380,6 +382,9 @@ async fn run_case(denied: bool, saved: Option<&Value>, local: bool) -> Value {
         .await;
         assert_eq!(count(&target, "submit_order"), 2);
         book(&public, &mut frames, saved, "0.632", "0.642");
+        backing
+            .confirm_cancel(other_ack, if denied { 2 } else { 3 })
+            .await;
         barrier(
             "companion canceled from final snapshot and all funds released",
             || count(&companion, "on_order_canceled") == 1 && locked(&cache).is_zero(),
@@ -614,6 +619,6 @@ async fn benchmark_cancel_confirmation_replacement_risk_admission_and_post() {
         .unwrap();
     serde_json::to_writer_pretty(file,&json!({"source":"actual Native LiveNode, RiskEngine, two strategies, 3 USDT; explicit RPC held throughout replacement; no mainnet",
         "replacement_remote_reads":{"rpc":0,"open":0,"market":0,"book":0},
-        "boundary":"definitive REST removal reply at loopback server to actual OrderSubmitted strategy callback to POST arrival; includes local account publication and next book signal",
+        "boundary":"loopback remove response to OrderSubmitted callback and POST arrival, including wallet cancellation, account publication and next book signal",
         "rows":rows,"distributions":distributions})).unwrap();
 }

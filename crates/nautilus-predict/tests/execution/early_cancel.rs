@@ -385,6 +385,14 @@ async fn run(mode: &str, saved: Option<&Value>) -> Value {
             private.wallet(accepted.clone());
             private.wallet(accepted);
         }
+        if expect_remove {
+            private
+                .confirm_cancel(
+                    exit_orders::wire_event(&body, "orderCancelled", 1, Decimal::from(filled)),
+                    1,
+                )
+                .await;
+        }
         exit_orders::barrier("terminal native order", || {
             cache
                 .borrow()

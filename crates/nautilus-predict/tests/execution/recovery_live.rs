@@ -660,6 +660,17 @@ async fn run_mode_inner(
                 1,
                 Decimal::ZERO,
             ));
+            private
+                .confirm_cancel(
+                    super::exit_orders::wire_event(
+                        &resumed_request,
+                        "orderCancelled",
+                        1,
+                        Decimal::ZERO,
+                    ),
+                    1,
+                )
+                .await;
             barrier("resumed strategy order canceled", || {
                 cache
                     .borrow()

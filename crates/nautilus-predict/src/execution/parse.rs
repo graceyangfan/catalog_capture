@@ -78,13 +78,10 @@ pub(super) fn parse_order_status_report<O: context::OrderView, C>(
         fills.iter().all(|fill| fill.report.venue_order_id == id),
         "Predict report received a different order's match group"
     );
-    if !amount.is_zero()
-        && !(fills.is_empty()
-            && matches!(
-                row.status,
-                PredictOrderStatus::Cancelled | PredictOrderStatus::Expired
-            ))
-    {
+    if row.status == PredictOrderStatus::Cancelled && !amount.is_zero() && fills.is_empty() {
+        return Err(super::recovery::HistoryPending.into());
+    }
+    if !amount.is_zero() && !(fills.is_empty() && row.status == PredictOrderStatus::Expired) {
         return filled_order_report(row, order, instrument, context, id, fills, now);
     }
     anyhow::ensure!(
@@ -216,6 +213,9 @@ fn filled_order_report<O: context::OrderView, C>(
     let share_cumulative = row.amount.parse::<U256>().ok() == Some(submitted);
     let complete_share_cumulative =
         share_cumulative && row.amount_filled.parse::<U256>().ok() == Some(raw);
+    if status == OrderStatus::Canceled && share_cumulative && !complete_share_cumulative {
+        return Err(super::recovery::HistoryPending.into());
+    }
     let complete_terminal_quantity =
         complete_history && (raw == submitted || complete_share_cumulative);
     let report_quantity = if status == OrderStatus::Filled && complete_terminal_quantity {
@@ -630,6 +630,13 @@ pub(super) fn parse_wallet_report_with_registration(
         return Ok(None);
     }
     match &event.kind {
+        PredictWalletEventKind::OrderCancelled { .. }
+            if pending_settlement || details.quantity_filled > confirmed_qty.as_decimal() =>
+        {
+            // The wallet consumer requests reconciliation by original hash. A
+            // premature Canceled would let a strategy reuse these matched shares.
+            Err(super::recovery::HistoryPending.into())
+        }
         PredictWalletEventKind::OrderNotAccepted { reason }
             if pending_settlement
                 || !confirmed_qty.is_zero()

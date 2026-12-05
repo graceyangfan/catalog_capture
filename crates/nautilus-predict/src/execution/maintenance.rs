@@ -231,15 +231,9 @@ impl PredictExecutionClient {
                 {
                     required.store(true, Ordering::Release);
                 }
-                if auth.is_authenticated() {
-                    dispatch_order_queries(
-                        &core,
-                        &pending,
-                        clock,
-                        &recovery,
-                        event.ts_event.as_u64(),
-                    );
-                }
+                // QueryOrder reads authenticated HTTP by signed hash, which remains
+                // available while the private wallet socket is reconnecting.
+                dispatch_order_queries(&core, &pending, clock, &recovery, event.ts_event.as_u64());
                 if !automatic_account
                     || !required.load(Ordering::Acquire)
                     || !auth.is_authenticated()

@@ -28,7 +28,7 @@ async fn wallet_gap_during_cancel_preflight_still_allows_authenticated_removal()
         json!({"success":true,"removed":["12345"],"noop":[]}),
         0,
     );
-    let (mut client, mut rx, cache, _portfolio, order) = setup(&server).await;
+    let (mut client, _rx, cache, _portfolio, order) = setup(&server).await;
     let gate = Arc::new(tokio::sync::Notify::new());
     *server.state.order_gate.lock().unwrap() = Some(gate.clone());
     client.cancel_order(cancel(&order)).unwrap();
@@ -47,19 +47,16 @@ async fn wallet_gap_during_cancel_preflight_still_allows_authenticated_removal()
         .unwrap();
     super::exit_orders::barrier("wallet disconnected", || !client.is_connected()).await;
     gate.notify_one();
-    let ExecutionEvent::Order(event @ OrderEventAny::Canceled(_)) = next(&mut rx).await else {
-        panic!("definitive REST cancellation")
-    };
-    engine(&cache).process(&event);
-    assert_eq!(server.state.removals.lock().unwrap().len(), 1);
-    assert_eq!(
-        cache
+    server.after_remove(1).await;
+    assert!(
+        !cache
             .borrow()
             .order(&order.client_order_id())
             .unwrap()
-            .status(),
-        OrderStatus::Canceled
+            .is_closed()
     );
+    assert!(client.cancel_order(cancel(&order)).is_err());
+    assert_eq!(server.state.removals.lock().unwrap().len(), 1);
     client.disconnect().await.unwrap();
 }
 
@@ -145,6 +142,7 @@ async fn acknowledged_removal_flows_through_native_engine_and_portfolio() {
     server.state.orders.lock().unwrap()[0]["data"]["order"]["expiration"] = json!(4102444800i64);
     client.cancel_order(cancel(&order)).unwrap();
     assert!(client.cancel_order(cancel(&order)).is_err());
+    server.confirm_cancel(event("orderCancelled", 1), 1).await;
     let ExecutionEvent::Order(event @ OrderEventAny::Canceled(_)) = next(&mut rx).await else {
         panic!("native canceled event");
     };
@@ -206,6 +204,9 @@ async fn removed_ack_preserves_confirmed_partial_fill_and_native_position() {
     wait_for_post(&server).await;
     *server.state.rpc_frame.lock().unwrap() = (989_360_000_000_000_000_000u128, 2, 2);
     server.wallet(fill(1));
+    let mut canceled = event("orderCancelled", 1);
+    canceled["details"]["quantityFilled"] = json!("17");
+    server.confirm_cancel(canceled, 1).await;
     let mut fill_seen = false;
     let mut cancel_seen = false;
     let mut unlocked = false;
@@ -432,7 +433,7 @@ async fn wallet_terminal_event_wins_over_late_removal_ack() {
 }
 
 #[tokio::test]
-async fn wallet_disconnect_preserves_definitive_removal_publication() {
+async fn wallet_disconnect_keeps_removal_unresolved() {
     let server = server(vec![]).await;
     removal(
         &server,
@@ -440,7 +441,7 @@ async fn wallet_disconnect_preserves_definitive_removal_publication() {
         json!({"success":true,"removed":["12345"],"noop":[]}),
         250,
     );
-    let (mut client, mut rx, cache, _portfolio, order) = setup(&server).await;
+    let (mut client, _rx, cache, _portfolio, order) = setup(&server).await;
     client.cancel_order(cancel(&order)).unwrap();
     wait_for_post(&server).await;
     server
@@ -459,18 +460,15 @@ async fn wallet_disconnect_preserves_definitive_removal_publication() {
     })
     .await
     .unwrap();
-    let ExecutionEvent::Order(event @ OrderEventAny::Canceled(_)) = next(&mut rx).await else {
-        panic!("validated REST removal")
-    };
-    engine(&cache).process(&event);
-    assert_eq!(
-        cache
+    server.after_remove(1).await;
+    assert!(
+        !cache
             .borrow()
             .order(&order.client_order_id())
             .unwrap()
-            .status(),
-        OrderStatus::Canceled
+            .is_closed()
     );
+    assert!(client.cancel_order(cancel(&order)).is_err());
     assert_eq!(server.state.removals.lock().unwrap().len(), 1);
     client.disconnect().await.unwrap();
 }
@@ -500,7 +498,7 @@ async fn rest_removal_is_disabled_by_default() {
 }
 
 #[tokio::test]
-async fn settlement_after_removed_ack_updates_position_without_reopening_cancelled_order() {
+async fn late_settlement_after_wallet_cancellation_updates_original_position() {
     let server = server(vec![]).await;
     removal(
         &server,
@@ -510,6 +508,7 @@ async fn settlement_after_removed_ack_updates_position_without_reopening_cancell
     );
     let (mut client, mut rx, cache, _portfolio, order) = setup(&server).await;
     client.cancel_order(cancel(&order)).unwrap();
+    server.confirm_cancel(event("orderCancelled", 1), 1).await;
     let ExecutionEvent::Order(event @ OrderEventAny::Canceled(_)) = next(&mut rx).await else {
         panic!("native canceled event");
     };
@@ -642,19 +641,17 @@ async fn verified_wallet_numeric_id_skips_cancel_get_and_survives_wallet_gap() {
         .unwrap();
     super::exit_orders::barrier("wallet gap", || !client.is_connected()).await;
     client.cancel_order(cancel(&order)).unwrap();
-    let ExecutionEvent::Order(event @ OrderEventAny::Canceled(_)) = next(&mut rx).await else {
-        panic!("REST removal")
-    };
-    engine(&cache).process(&event);
-    assert!(server.state.order_requests.lock().unwrap().is_empty());
-    assert_eq!(
-        cache
+    server.after_remove(1).await;
+    assert!(
+        !cache
             .borrow()
             .order(&order.client_order_id())
             .unwrap()
-            .status(),
-        OrderStatus::Canceled
+            .is_closed()
     );
+    assert!(client.cancel_order(cancel(&order)).is_err());
+    assert_eq!(server.state.removals.lock().unwrap().len(), 1);
+    assert!(server.state.order_requests.lock().unwrap().is_empty());
     client.disconnect().await.unwrap();
 }
 
@@ -732,6 +729,7 @@ async fn cached_batch_leg_is_removed_while_another_leg_waits_for_its_rest_id() {
         ))
         .unwrap();
     let mut engine = engine(&cache);
+    server.confirm_cancel(event("orderCancelled", 1), 1).await;
     // The lookup gate remains held: waiting for all preflights would strand this callback.
     loop {
         if let ExecutionEvent::Order(event @ OrderEventAny::Canceled(_)) = next(&mut rx).await {
@@ -745,6 +743,10 @@ async fn cached_batch_leg_is_removed_while_another_leg_waits_for_its_rest_id() {
         [json!({"data":{"ids":["12345"]}})]
     );
     gate.notify_one();
+    let mut confirmed = event("orderCancelled", 1);
+    confirmed["orderId"] = json!("12346");
+    confirmed["orderHash"] = json!(orders[1].venue_order_id().unwrap().to_string());
+    server.confirm_cancel(confirmed, 2).await;
     loop {
         if let ExecutionEvent::Order(event @ OrderEventAny::Canceled(_)) = next(&mut rx).await {
             assert_eq!(event.client_order_id(), orders[1].client_order_id());
@@ -772,7 +774,7 @@ async fn cached_batch_leg_is_removed_while_another_leg_waits_for_its_rest_id() {
 }
 
 #[tokio::test]
-async fn late_removed_ack_releases_native_only_cancellation_without_another_account_read() {
+async fn late_removed_ack_keeps_native_only_cancellation_reserved_until_wallet_confirms() {
     let server = server(vec![]).await;
     server
         .state
@@ -804,6 +806,16 @@ async fn late_removed_ack_releases_native_only_cancellation_without_another_acco
     let rpc = server.state.rpc_methods.lock().unwrap().len();
     let open = server.state.requests.lock().unwrap().len();
     gate.notify_one();
+    server.after_remove(1).await;
+    assert_eq!(
+        cache
+            .borrow()
+            .account(&account_id())
+            .unwrap()
+            .balance_locked(Some(Currency::USDT())),
+        Some(Money::from("62 USDT"))
+    );
+    server.wallet(event("orderCancelled", 1));
     let confirmed = apply_account(&mut rx).await;
     assert_eq!(confirmed.balances[0].free, Money::from("1000 USDT"));
     assert_eq!(server.state.rpc_methods.lock().unwrap().len(), rpc);
@@ -888,6 +900,9 @@ async fn validated_query_reuses_rest_route_for_cancel_without_another_lookup() {
     }
     assert_eq!(server.state.order_requests.lock().unwrap().len(), 1);
     client.cancel_order(cancel(&native)).unwrap();
+    let mut confirmed = event("orderCancelled", 1);
+    confirmed["orderHash"] = json!(venue_id.to_string());
+    server.confirm_cancel(confirmed, 1).await;
     loop {
         let event = next(&mut rx).await;
         let canceled = matches!(&event, ExecutionEvent::Order(OrderEventAny::Canceled(_)));

@@ -42,7 +42,7 @@ use nautilus_live::{ExecutionClientCore, ExecutionEventEmitter};
 use nautilus_model::{
     accounts::Account,
     enums::{AccountType, OrderStatus},
-    identifiers::VenueOrderId,
+    identifiers::{ClientOrderId, VenueOrderId},
     instruments::{Instrument, InstrumentAny},
     orders::Order,
     reports::{ExecutionMassStatus, OrderStatusReport, PositionStatusReport},
@@ -63,8 +63,25 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HistoryRead {
     IfFilled,
-    WalletGap,
+    CheckHistory,
     PendingTrade,
+}
+
+impl HistoryRead {
+    fn for_order(client: &PredictExecutionClient, id: ClientOrderId) -> Self {
+        // A removal receipt has no fill quantity. Read history even for a zero
+        // order snapshot while the original cancellation is outstanding.
+        if client
+            .pending_cancels
+            .lock()
+            .expect("pending cancels poisoned")
+            .contains(&id)
+        {
+            Self::CheckHistory
+        } else {
+            Self::IfFilled
+        }
+    }
 }
 
 /// Explicit queries and report tasks collect independent order and trade observations. The venue's
@@ -132,7 +149,7 @@ fn target_order_id(
 
 // A terminal lifecycle fact is not a cumulative fill snapshot. Publish events so
 // a concurrent wallet fill cannot be voided by a quantity sampled before this IO.
-fn publish_terminal(
+fn publish_expiry(
     row: &PredictOrderData,
     context: &context::ReportContext<context::WorkerOrder>,
     hasher: &PredictOrderHasher,
@@ -141,12 +158,6 @@ fn publish_terminal(
     observed: UnixNanos,
 ) -> anyhow::Result<()> {
     if Decimal::from_str_exact(&row.amount_filled)?.is_zero() {
-        return Ok(());
-    }
-    if !matches!(
-        row.status,
-        PredictOrderStatus::Cancelled | PredictOrderStatus::Expired
-    ) {
         return Ok(());
     }
     let id = VenueOrderId::new(format!(
@@ -183,18 +194,11 @@ fn publish_terminal(
         AccountType::Cash,
         None,
     );
-    if (report.order_status == OrderStatus::Expired || order.venue_order_id().is_none())
-        && order.ts_accepted().is_none()
-        && order.queued_acceptance().is_none()
-    {
+    if order.ts_accepted().is_none() && order.queued_acceptance().is_none() {
         emitter.try_send_order_event(order.accepted(&factory, id, observed, observed))?;
         order.record_acceptance(observed);
     }
-    let event = if report.order_status == OrderStatus::Expired {
-        order.expired(&factory, Some(id), observed, observed)
-    } else {
-        order.canceled(&factory, Some(id), observed, observed)
-    };
+    let event = order.expired(&factory, Some(id), observed, observed);
     emitter.try_send_order_event(event)?;
     Ok(())
 }
@@ -243,10 +247,7 @@ fn prepare_target_report(
     }
     if fills.is_empty()
         && Decimal::from_str_exact(&row.amount_filled)? > Decimal::ZERO
-        && !matches!(
-            row.status,
-            PredictOrderStatus::Cancelled | PredictOrderStatus::Expired
-        )
+        && row.status != PredictOrderStatus::Expired
     {
         return Err(super::recovery::HistoryPending.into());
     }
@@ -259,6 +260,7 @@ fn prepare_target_report(
         &fills.iter().collect::<Vec<_>>(),
         observed,
     )?;
+    evidence.validate_cancel(&report, &ids)?;
     Ok((report, fills))
 }
 
@@ -298,7 +300,12 @@ pub(in crate::execution) fn order_report_task(
             "Predict REST command differs from cached order context"
         );
         parse_market_id(&order.instrument_id())?;
-        Ok((order.client_order_id(), venue_id, hash))
+        Ok((
+            order.client_order_id(),
+            venue_id,
+            hash,
+            HistoryRead::for_order(client, order.client_order_id()),
+        ))
     })();
     let wallet = config.session.account_address();
     let account_id = config.account_id;
@@ -310,18 +317,15 @@ pub(in crate::execution) fn order_report_task(
     let collection_cancellation = cancellation.clone();
     ExecutionReportTask::new(
         async move {
-            let (client_id, venue_id, hash) = target?;
+            let (client_id, venue_id, hash, history_mode) = target?;
             let (row, matches) = tokio::time::timeout(
                 Duration::from_secs(config.request_timeout_secs),
-                collect_target_order(&config, hash, HistoryRead::IfFilled, |row| {
+                collect_target_order(&config, hash, history_mode, |row| {
                     anyhow::ensure!(
                         !collection_cancellation.is_cancelled(),
                         "Predict order report generation stopped"
                     );
-                    if !matches!(
-                        row.status,
-                        PredictOrderStatus::Cancelled | PredictOrderStatus::Expired
-                    ) {
+                    if row.status != PredictOrderStatus::Expired {
                         return Ok(());
                     }
                     let Some(current) = collection_orders
@@ -341,7 +345,7 @@ pub(in crate::execution) fn order_report_task(
                     let context = context::ReportContext::single_order(
                         account_id, wallet, false, venue_id, current, instrument, use_gtd,
                     );
-                    publish_terminal(
+                    publish_expiry(
                         row,
                         &context,
                         &collection_hasher,
@@ -548,8 +552,8 @@ impl PredictExecutionClient {
         let gap = query_guard.as_ref().and_then(|guard| guard.gap);
         let history_mode = match &query_guard {
             Some(guard) if guard.expects_trade => HistoryRead::PendingTrade,
-            Some(guard) if guard.gap.is_some() => HistoryRead::WalletGap,
-            _ => HistoryRead::IfFilled,
+            Some(guard) if guard.gap.is_some() => HistoryRead::CheckHistory,
+            _ => HistoryRead::for_order(self, client_id),
         };
         let evidence = Arc::clone(&self.fill_evidence);
         let shares_allowed = self.config.account_state_mode == PredictAccountStateMode::Reported
@@ -570,10 +574,7 @@ impl PredictExecutionClient {
                     !cancellation.is_cancelled(),
                     "Predict order query generation stopped"
                 );
-                if !matches!(
-                    row.status,
-                    PredictOrderStatus::Cancelled | PredictOrderStatus::Expired
-                ) {
+                if row.status != PredictOrderStatus::Expired {
                     return Ok(());
                 }
                 let current = orders
@@ -595,7 +596,7 @@ impl PredictExecutionClient {
                     instrument,
                     use_gtd,
                 );
-                publish_terminal(
+                publish_expiry(
                     row,
                     &context,
                     &hasher,

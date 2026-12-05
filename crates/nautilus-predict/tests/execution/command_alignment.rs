@@ -412,7 +412,7 @@ async fn run_with_saved(case: Case, saved: Option<&Value>) -> Value {
                         assert_eq!(body["removed"], reply["request"]["data"]["ids"]);
                         // Saved successes follow the current request's routing ID; concurrent
                         // worker scheduling may choose a different leg for the saved failure.
-                        body = json!({"echoRemoved":true});
+                        body = json!({"echoCancelledStatus":true});
                     }
                     (reply["status"].as_u64().unwrap() as u16, body, 0)
                 }),
@@ -435,7 +435,7 @@ async fn run_with_saved(case: Case, saved: Option<&Value>) -> Value {
         for _ in 0..2 {
             private.state.remove_replies.lock().unwrap().push_back((
                 200,
-                json!({"echoRemoved":true}),
+                json!({"echoCancelledStatus":true}),
                 0,
             ));
         }
@@ -458,6 +458,7 @@ async fn run_with_saved(case: Case, saved: Option<&Value>) -> Value {
     *private.state.create_order_ids.lock().unwrap() = (0..expected_posts)
         .map(|n| (12345 + n).to_string())
         .collect();
+    *private.state.match_snapshot.lock().unwrap() = Some(vec![]);
     let mut wallet = vec![];
     let driver = async {
         for n in 0..expected_posts {

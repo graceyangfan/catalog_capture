@@ -870,6 +870,9 @@ async fn run_market_data(
                     fill_post_ns.push((posted - callback).as_nanos() as u64);
                 }
             } else {
+                let mut closed = exit_orders::wire_event(body, "orderCancelled", 1, Decimal::ZERO);
+                closed["orderId"] = json!((10001 + index).to_string());
+                backing.confirm_cancel(closed, round + 1).await;
                 barrier("actual strategy canceled callback", || {
                     count(&target, "canceled") == round + 1
                 })
@@ -966,6 +969,12 @@ async fn run_market_data(
             );
         }
         send_book(&public);
+        let mut closed =
+            exit_orders::wire_event(&initial[companion], "orderCancelled", 2, Decimal::ZERO);
+        closed["orderId"] = json!((10001 + companion).to_string());
+        backing
+            .confirm_cancel(closed, if taker { 1 } else { rounds + 1 })
+            .await;
         barrier("companion cleanup", || count(&other, "canceled") == 1).await;
         assert_eq!(
             notices(&target, "Submitted"),

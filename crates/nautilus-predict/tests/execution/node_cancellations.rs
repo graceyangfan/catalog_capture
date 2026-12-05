@@ -301,6 +301,17 @@ async fn batch_probe_case(mode: &str) -> Value {
             posted["data"]["ids"].as_array().unwrap().len(),
             if single { 1 } else { 2 }
         );
+        // In these clean-cancel scenarios the venue subsequently reports
+        // CANCELLED by signed hash. A removed ID alone cannot drive a callback.
+        let removed =
+            f.backing.state.removal_responses.lock().unwrap()[0]["body"]["removed"].clone();
+        if let Some(ids) = removed.as_array() {
+            for row in f.backing.state.orders_by_hash.lock().unwrap().values_mut() {
+                if ids.contains(&row["data"]["id"]) {
+                    row["data"]["status"] = json!("CANCELLED");
+                }
+            }
+        }
         if mode == "removed" || mode == "mixed" || mode == "preflight" {
             barrier("two independently resolved canceled callbacks", || {
                 rows.borrow()
@@ -382,13 +393,16 @@ async fn batch_probe_case(mode: &str) -> Value {
                     .as_array()
                     .unwrap()
                     .len();
-            barrier("definitive removed legs apply during wallet gap", || {
-                rows.borrow()
-                    .iter()
-                    .filter(|r| r["type"] == "StrategyOrderCallback" && r["kind"] == "Canceled")
-                    .count()
-                    == removed_count
-            })
+            barrier(
+                "REST terminal state resolves removed legs during wallet gap",
+                || {
+                    rows.borrow()
+                        .iter()
+                        .filter(|r| r["type"] == "StrategyOrderCallback" && r["kind"] == "Canceled")
+                        .count()
+                        == removed_count
+                },
+            )
             .await;
             let rejected_ids =
                 f.backing.state.removal_responses.lock().unwrap()[0]["body"]["rejected"]
@@ -453,6 +467,9 @@ async fn batch_probe_case(mode: &str) -> Value {
                 || f.backing.state.removal_responses.lock().unwrap().len() == 2,
             )
             .await;
+            for event in &wire {
+                f.backing.wallet(event.clone());
+            }
             barrier("both orders canceled through Native", || {
                 rows.borrow()
                     .iter()

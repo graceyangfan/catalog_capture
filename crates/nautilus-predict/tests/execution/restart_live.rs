@@ -299,6 +299,12 @@ async fn run(case: Case) -> Value {
         .await;
         books.push(book(&private, &public, "0.012", None));
         gate.notify_one();
+        private
+            .confirm_cancel(
+                wire_event(&entry, "orderCancelled", 1, Decimal::from(200)),
+                1,
+            )
+            .await;
         barrier("entry remainder canceled", || {
             cache
                 .borrow()
@@ -557,6 +563,12 @@ async fn run(case: Case) -> Value {
             OrderStatus::PendingCancel
         );
         gate.notify_one();
+        private
+            .confirm_cancel(
+                wire_event(&maker, "orderCancelled", 1, Decimal::from(offline_fill)),
+                2,
+            )
+            .await;
         barrier("one stop POST", || {
             private.state.creations.lock().unwrap().len() == 3
         })

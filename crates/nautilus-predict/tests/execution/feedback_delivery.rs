@@ -294,7 +294,13 @@ async fn terminal_before_acceptance_and_after_instrument_expiry_does_not_wait_fo
         let mut terminal = event(kind, 1);
         terminal["orderHash"] = body["data"]["order"]["hash"].clone();
         terminal["orderId"] = json!("not-a-numeric-route");
-        terminal["details"]["quantityFilled"] = json!("17");
+        // A confirmed zero-fill cancellation may precede a late independently
+        // delivered fill. A cancellation reporting missing fills must wait.
+        terminal["details"]["quantityFilled"] = json!(if status == OrderStatus::Canceled {
+            "0"
+        } else {
+            "17"
+        });
         private.wallet(terminal);
         timeout(Duration::from_secs(2), async {
             while callbacks.borrow().is_empty() {
@@ -430,6 +436,50 @@ fn native_from_row(row: &mut Value) -> OrderAny {
 }
 
 #[tokio::test]
+async fn stale_zero_fill_rest_cancel_cannot_override_wallet_reported_execution() {
+    let venue = server(vec![]).await;
+    let mut row = rest_order_data("CANCELLED", 1, OrderSide::Buy);
+    let own = native_from_row(&mut row);
+    let (mut client, mut rx, cache) = reported_client(&venue);
+    let _portfolio = portfolio(&cache);
+    cache
+        .borrow_mut()
+        .add_instrument(instrument(1).into())
+        .unwrap();
+    cache
+        .borrow_mut()
+        .add_order(own.clone(), None, None, false)
+        .unwrap();
+    connect_reported(&mut client, &mut rx).await;
+
+    let mut cancel = event("orderCancelled", 1);
+    cancel["orderHash"] = row["order"]["hash"].clone();
+    cancel["details"]["quantityFilled"] = json!("17");
+    venue.wallet(cancel);
+    wallet_processed(&venue).await;
+    *venue.state.order_snapshot.lock().unwrap() = Some(json!({"success":true,"data":row}));
+    let result = client
+        .generate_order_status_report(&order_report_cmd(&own))
+        .await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("settlement history")
+    );
+    assert_eq!(
+        cache
+            .borrow()
+            .order(&own.client_order_id())
+            .unwrap()
+            .status(),
+        OrderStatus::Accepted
+    );
+    assert!(rx.try_recv().is_err());
+    client.disconnect().await.unwrap();
+}
+
+#[tokio::test]
 async fn later_native_query_is_not_swallowed_by_earlier_trade_collection() {
     let private = server(vec![]).await;
     let mut row = rest_order_data("OPEN", 1, OrderSide::Buy);
@@ -508,21 +558,11 @@ async fn later_native_query_is_not_swallowed_by_earlier_trade_collection() {
     *private.state.order_snapshot.lock().unwrap() = Some(json!({"success":true,"data":row}));
     client.query_order(query()).unwrap();
     let mut engine = submissions::engine(&cache);
-    timeout(Duration::from_secs(2), async {
-        while observed.borrow().is_empty() {
-            submissions::apply(&mut engine, &next(&mut rx).await);
-        }
-    }).await.expect("the second Native query must deliver a current terminal fact while earlier history is held");
-    assert_eq!(observed.borrow().len(), 1);
-    assert_eq!(private.state.order_requests.lock().unwrap().len(), 2);
-    assert!(private.state.creations.lock().unwrap().is_empty());
-    assert!(private.state.removals.lock().unwrap().is_empty());
-    assert!(
-        cache
-            .borrow()
-            .positions_open(None, None, None, None, None)
-            .is_empty()
-    );
+    exit_orders::barrier("both original-hash queries reached match history", || {
+        private.state.match_requests.lock().unwrap().len() == 2
+    })
+    .await;
+    assert!(observed.borrow().is_empty());
     *private.state.match_gate.lock().unwrap() = None;
     gate.notify_waiters();
     let mut bundles = 0;
@@ -540,6 +580,7 @@ async fn later_native_query_is_not_swallowed_by_earlier_trade_collection() {
     })
     .await
     .expect("confirmed trades remain applicable after the newer cancellation");
+    assert_eq!(observed.borrow().len(), 1);
     assert_eq!(fills.borrow().len(), 1);
     assert_eq!(
         cache
@@ -562,7 +603,7 @@ async fn later_native_query_is_not_swallowed_by_earlier_trade_collection() {
 }
 
 #[tokio::test]
-async fn rest_terminal_precedes_held_trade_history_and_trade_result_survives_wallet_reconnect() {
+async fn rest_cancel_applies_fills_before_closure_and_expiry_survives_reconnect() {
     for (status, expected) in [
         ("CANCELLED", OrderStatus::Canceled),
         ("EXPIRED", OrderStatus::Expired),
@@ -618,7 +659,14 @@ async fn rest_terminal_precedes_held_trade_history_and_trade_result_survives_wal
                         assert_eq!(order.filled_qty(), Quantity::from(17));
                     } else {
                         assert_eq!(order.status(), expected);
-                        assert!(order.filled_qty().is_zero());
+                        assert_eq!(
+                            order.filled_qty(),
+                            Quantity::from(if expected == OrderStatus::Canceled {
+                                17
+                            } else {
+                                0
+                            })
+                        );
                     }
                     callbacks.borrow_mut().push(event.event_type());
                 }
@@ -641,13 +689,15 @@ async fn rest_terminal_precedes_held_trade_history_and_trade_result_survives_wal
             ))
             .unwrap();
         let mut engine = submissions::engine(&cache);
-        timeout(Duration::from_secs(2), async {
-            while callbacks.borrow().is_empty() {
-                submissions::apply(&mut engine, &next(&mut rx).await);
-            }
-        })
-        .await
-        .expect("terminal callback must precede match history");
+        if expected == OrderStatus::Expired {
+            timeout(Duration::from_secs(2), async {
+                while callbacks.borrow().is_empty() {
+                    submissions::apply(&mut engine, &next(&mut rx).await);
+                }
+            })
+            .await
+            .expect("expiry lifecycle precedes trade history");
+        }
         exit_orders::barrier("trade history held", || {
             private.state.match_requests.lock().unwrap().len() == 1
         })

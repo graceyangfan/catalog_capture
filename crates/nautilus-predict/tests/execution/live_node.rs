@@ -419,6 +419,9 @@ async fn run_replay_with_latency(
             accepted["timestamp"] =
                 json!(get_atomic_clock_realtime().get_time_ns().as_u64() / 1_000_000);
             private.wallet(accepted.clone());
+            if phase == Phase::Resting {
+                private.confirm_cancel(accepted.clone(), n + 1).await;
+            }
             if phase == Phase::Fill {
                 // Recorded-shape synthetic settlement, explicitly zero-fee for native accounting.
                 let mut settled = accepted;
@@ -902,11 +905,10 @@ async fn latency_probe_measures_native_strategy_callbacks_without_a_running_coll
             assert_eq!(snapshot.counters["metadata_miss"], 0);
             assert_eq!(snapshot.counters["metadata_requests"], 1);
             assert_eq!(snapshot.counters["metadata_hit"], creates);
-            // Fill replay: native Accepted + native Filled; resting replay: two native Accepted events.
-            // Definitive REST removals have no wire counterpart; never fabricate WS timing.
+            // Resting replay has two real wallet confirmations in addition to its accepts.
             assert_eq!(
                 snapshot.distributions[&LatencyMetric::WsToStrategyCallback].completed_observations,
-                2,
+                if phase == Phase::Resting { 4 } else { 2 },
                 "callback correlations: {snapshot:?}"
             );
             assert_eq!(snapshot.pending_correlations as u64, creates);

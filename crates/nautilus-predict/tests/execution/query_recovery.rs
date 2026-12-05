@@ -210,6 +210,12 @@ async fn run_node(from_saved: bool) -> Value {
             0,
         ));
         ready.set(true);
+        private
+            .confirm_cancel(
+                exit_orders::wire_event(&body, "orderCancelled", 1, Decimal::ZERO),
+                1,
+            )
+            .await;
         barrier("strategy cancel callback", || {
             journal
                 .borrow()
@@ -557,8 +563,7 @@ fn replay_response(case: &str, request: &Value, generated: Value, from_saved: bo
 
 #[tokio::test(flavor = "current_thread")]
 async fn automatic_gap_with_unacknowledged_order_avoids_io_but_explicit_account_query_refreshes() {
-    use nautilus_common::messages::execution::TradingCommand;
-    use nautilus_common::msgbus::TypedIntoHandler;
+    use nautilus_common::{messages::execution::TradingCommand, msgbus::TypedIntoHandler};
     let server = server(vec![]).await;
     let (client, mut rx, cache) = reported_client(&server);
     let clock = Rc::new(RefCell::new(VirtualClock::new()));
