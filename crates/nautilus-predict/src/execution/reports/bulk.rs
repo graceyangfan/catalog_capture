@@ -500,6 +500,7 @@ fn finish(
             }
         }
     }
+    ids.extend(fills.iter().filter_map(BufferedFill::venue_alias));
     let grouped = fills_by_order(&fills);
     let mut reports = Vec::new();
     for row in rows {

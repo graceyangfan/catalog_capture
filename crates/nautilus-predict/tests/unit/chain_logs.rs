@@ -96,6 +96,7 @@ async fn replay_owned_log(row: Value, hash: VenueOrderId, token: &str, shares: U
         .price(nautilus_model::types::Price::from("0.22"))
         .build();
     let observer = Observer {
+        publisher: None,
         checkpoint: Default::default(),
         orders: Default::default(),
         instruments: Default::default(),
@@ -238,4 +239,45 @@ fn queued_rest_settlement_suppresses_late_wallet_replays_and_requires_exact_chai
     }
     assert_eq!(facts.pending_for(&order, id).count(), 1);
     assert!(facts.commit(&[conflicting]).is_err());
+}
+
+// Drive the production subscription and receipt RPC over one socket. The peer
+// sends the response only after observing the request for this exact transaction.
+pub(in crate::execution) async fn deliver_receipt(
+    ctx: &crate::execution::wallet::WalletReportContext,
+    recording: &Value,
+    index: u64,
+) {
+    let observer = Observer {
+        publisher: Some(ctx.clone()),
+        orders: ctx.orders.clone(),
+        recovery: ctx.settlement_recovery.clone(),
+        checkpoint: Default::default(),
+        evidence: ctx.fill_evidence.clone(),
+        instruments: ctx.instruments.clone(),
+        environment: PredictEnvironment::BnbMainnet,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let h = number(recording["blockNumber"].as_str().unwrap()).unwrap();
+    let mut cursor = Some(h);
+    let peer = async {
+        let mut ws = connect_peer(&listener, h - 1, h - 1).await;
+        let row = recording["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| number(v["logIndex"].as_str().unwrap()).unwrap() == index)
+            .unwrap();
+        ws.send(Message::Text(json!({"jsonrpc":"2.0","method":"eth_subscription","params":{"subscription":"subscription","result":row}}).to_string().into())).await.unwrap();
+        let params = reply(&mut ws, "eth_getTransactionReceipt", recording.clone()).await;
+        assert_eq!(params, json!([recording["transactionHash"]]));
+        ws.close(None).await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (result, ()) = tokio::join!(observer.session(&url, &mut cursor), peer);
+        assert!(result.is_err());
+    })
+    .await
+    .unwrap();
 }

@@ -128,6 +128,7 @@ pub(super) struct WorkerOrder {
     is_inflight: bool,
     is_synthetic: bool,
     latest_fill: UnixNanos,
+    pub(super) has_chain_fill: bool,
     fills: Arc<Mutex<AppliedFills>>,
     cutoff: usize,
     // Emitted, not necessarily applied yet. Shared by snapshots until Native purge.
@@ -230,6 +231,7 @@ impl WorkerOrder {
                 submitted_base_quantity(order)
             },
         );
+        result.has_chain_fill = previous.has_chain_fill;
         if let OrderEventAny::Filled(fill) = event {
             result.record_fill(fill);
         }
@@ -265,6 +267,7 @@ impl WorkerOrder {
             is_inflight: Order::is_inflight(order),
             is_synthetic: OrderView::is_synthetic(order),
             latest_fill,
+            has_chain_fill: false,
             fills,
             cutoff,
             acceptance,
@@ -276,6 +279,7 @@ impl WorkerOrder {
             .entries
             .entry(fill.trade_id)
             .or_insert_with(|| fill.clone());
+        self.has_chain_fill |= super::receipt::is_chain_trade(fill.trade_id);
         self.cutoff = fills.entries.len();
         self.latest_fill = self.latest_fill.max(fill.ts_event);
     }

@@ -52,6 +52,7 @@ impl Drop for HealthGuard {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct WalletReportContext {
     pub metadata_notify: Arc<tokio::sync::Notify>,
     pub data_sender:
@@ -233,8 +234,20 @@ impl WalletReportContext {
             evidence
                 .notifications
                 .validate_success(event, fill.report.trade_id, id)?;
+            if !evidence.resolve_wallet(&mut fill, &order)? {
+                drop(evidence);
+                // This may be a second partial fill. Retain a trade-specific
+                // recovery request until indexed history identifies it.
+                self.settlement_recovery
+                    .lock()
+                    .expect("settlement recovery poisoned")
+                    .request(order.client_order_id(), fill.report.trade_id);
+                self.settlement(event, &order, connection_epoch, received)?;
+                return Ok(());
+            }
             evidence.validate_wallet_timestamp(&fill)?;
             if evidence.prepare_wallet(&mut fill, order.as_ref(), instrument.size_precision())? {
+                log::info!("Skipping duplicate wallet fill");
                 drop(evidence);
                 self.settlement(event, &order, connection_epoch, received)?;
                 return Ok(());
@@ -406,12 +419,22 @@ impl WalletReportContext {
         ) {
             return Ok(());
         }
-        let update = self
-            .fill_evidence
-            .lock()
-            .expect("fill evidence poisoned")
-            .notifications
-            .update(event, order, self.account, epoch, self.clock.get_time_ns())?;
+        let update = {
+            let mut facts = self.fill_evidence.lock().expect("fill evidence poisoned");
+            let mut update = facts.notifications.update(
+                event,
+                order,
+                self.account,
+                epoch,
+                self.clock.get_time_ns(),
+            )?;
+            if let Some(update) = &mut update
+                && let Some(id) = facts.chain_alias(update.venue_order_id, &update.settlement_id)
+            {
+                update.trade_id = id;
+            }
+            update
+        };
         if let Some(update) = &update
             && update.status == observations::PredictSettlementStatus::Failed
         {
@@ -713,3 +736,7 @@ async fn consume(
     }
     anyhow::bail!("Predict wallet execution stream closed")
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/receipt_replay.rs"]
+mod receipt_replay;

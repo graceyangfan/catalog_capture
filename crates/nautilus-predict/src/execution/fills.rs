@@ -20,6 +20,7 @@ use std::{
 };
 
 use alloy::primitives::{B256, U256};
+use anyhow::Context;
 use nautilus_core::UnixNanos;
 #[cfg(test)]
 use nautilus_model::orders::{Order, OrderAny};
@@ -76,6 +77,19 @@ pub(super) struct RawFillFacts {
 }
 
 impl BufferedFill {
+    pub fn venue_alias(&self) -> Option<TradeId> {
+        if !super::receipt::is_chain_trade(self.report.trade_id)
+            || self.raw.settlement_id.is_empty()
+        {
+            return None;
+        }
+        let hash = self.report.venue_order_id.as_str().parse().ok()?;
+        Some(super::parse::settlement_trade_id(
+            &self.raw.settlement_id,
+            hash,
+        ))
+    }
+
     pub fn from_wallet(
         report: FillReport,
         event: &crate::websocket::private_messages::PredictWalletEvent,
@@ -298,6 +312,141 @@ fn same_facts(left: &BufferedFill, right: &BufferedFill) -> bool {
 }
 
 impl FillEvidence {
+    // A receipt identifies an execution by (signed order, transaction). Venue
+    // settlements acquire that alias only after REST supplies the transaction,
+    // or when one allocation consumes the entire signed base quantity.
+    pub fn resolve_chain(
+        &self,
+        fill: &mut BufferedFill,
+        order: &WorkerOrder,
+    ) -> anyhow::Result<bool> {
+        let owner = fill.report.venue_order_id;
+        let whole = fill.report.last_qty == context::OrderView::submitted_quantity(order);
+        let mut ambiguous = false;
+        let mut found = None;
+        let mut visit = |id: TradeId| -> anyhow::Result<()> {
+            if id == fill.report.trade_id || super::receipt::is_chain_trade(id) {
+                return Ok(());
+            }
+            if let Some(old) = self.entries.get(&id) {
+                let same = old.raw.transaction_hash == fill.raw.transaction_hash;
+                let whole_replay = whole
+                    && old.raw.transaction_hash.is_none()
+                    && old.raw.gross_shares == fill.raw.gross_shares;
+                if same || whole_replay {
+                    anyhow::ensure!(
+                        same_facts(fill, old),
+                        "BSC receipt contradicts venue settlement"
+                    );
+                    anyhow::ensure!(
+                        found.is_none_or(|old| old == id),
+                        "multiple venue settlements for one chain match"
+                    );
+                    found = Some(id);
+                } else if old.raw.transaction_hash.is_none() {
+                    ambiguous = true;
+                }
+            } else {
+                ambiguous = true;
+            }
+            Ok(())
+        };
+        order.for_each_trade_id(&mut visit)?;
+        for id in self.by_order.get(&owner).into_iter().flat_map(|e| &e.ids) {
+            visit(*id)?;
+        }
+        if let Some(id) = found {
+            fill.report.trade_id = id;
+            if let Some(old) = self.entries.get(&id) {
+                fill.raw.settlement_id.clone_from(&old.raw.settlement_id);
+            }
+            // A read-only REST collection may have established identity before enqueue.
+            return Ok(true);
+        }
+        Ok(!ambiguous)
+    }
+
+    pub fn resolve_wallet(
+        &self,
+        fill: &mut BufferedFill,
+        order: &WorkerOrder,
+    ) -> anyhow::Result<bool> {
+        let owner = fill.report.venue_order_id;
+        if (!order.has_chain_fill && !self.chain_logs.contains_key(&owner))
+            || self.entries.contains_key(&fill.report.trade_id)
+            || order.has_applied_fill(fill.report.trade_id)
+        {
+            return Ok(true);
+        }
+        let mut unresolved = false;
+        let mut matched = None;
+        let mut visit = |id: TradeId| -> anyhow::Result<()> {
+            if !super::receipt::is_chain_trade(id) {
+                return Ok(());
+            }
+            if let Some(old) = self.entries.get(&id) {
+                if old.raw.settlement_id == fill.raw.settlement_id
+                    || (old.raw.settlement_id.is_empty()
+                        && fill.report.last_qty == context::OrderView::submitted_quantity(order)
+                        && old.raw.gross_shares == fill.raw.gross_shares)
+                {
+                    anyhow::ensure!(
+                        same_facts(old, fill),
+                        "wallet success contradicts BSC receipt"
+                    );
+                    matched = Some(id);
+                } else if old.raw.settlement_id.is_empty() {
+                    unresolved = true;
+                }
+            } else {
+                unresolved = true;
+            }
+            Ok(())
+        };
+        for id in self.by_order.get(&owner).into_iter().flat_map(|e| &e.ids) {
+            visit(*id)?;
+        }
+        if order.has_chain_fill {
+            order.for_each_trade_id(visit)?;
+        }
+        if let Some(id) = matched {
+            fill.report.trade_id = id;
+            return Ok(true);
+        }
+        Ok(!unresolved)
+    }
+
+    pub fn chain_alias(&self, owner: VenueOrderId, settlement: &str) -> Option<TradeId> {
+        self.by_order.get(&owner)?.ids.iter().copied().find(|id| {
+            super::receipt::is_chain_trade(*id) && self.entries[id].raw.settlement_id == settlement
+        })
+    }
+
+    pub fn resolve_rest(
+        &self,
+        fill: &mut BufferedFill,
+        hash: B256,
+        order: Option<&impl context::OrderView>,
+    ) -> anyhow::Result<()> {
+        let tx = fill
+            .raw
+            .transaction_hash
+            .context("missing REST transaction")?;
+        let id = super::receipt::chain_trade_id(tx, hash);
+        if let Some(old) = self.entries.get(&id) {
+            anyhow::ensure!(
+                same_facts(old, fill)
+                    && (old.raw.settlement_id.is_empty()
+                        || old.raw.settlement_id == fill.raw.settlement_id),
+                "ambiguous settlement allocation for BSC fill"
+            );
+            fill.report.trade_id = id;
+        } else if order.is_some_and(|o| o.has_applied_fill(id)) {
+            fill.report.trade_id = id;
+        }
+        Ok(())
+    }
+
     pub fn defer_wallet_cancel(&mut self, hash: VenueOrderId, event: &PredictWalletEvent) {
         if self.deferred_cancels.get(&hash).is_none_or(|prev| {
             prev.order.details.quantity_filled < event.order.details.quantity_filled
@@ -859,10 +1008,25 @@ impl FillEvidence {
     pub fn validate_commit(&self, reports: &[BufferedFill]) -> anyhow::Result<()> {
         let mut seen = HashMap::new();
         for report in reports {
+            // A staged REST batch may predate receipt publication. Retry its
+            // parse so it picks up the winning trade ID before enqueue.
+            if !super::receipt::is_chain_trade(report.report.trade_id)
+                && let Some(tx) = report.raw.transaction_hash
+                && self.chain_logs.contains_key(&report.report.venue_order_id)
+                && let Ok(hash) = report.report.venue_order_id.as_str().parse()
+                && self
+                    .entries
+                    .contains_key(&super::receipt::chain_trade_id(tx, hash))
+            {
+                return Err(super::recovery::HistoryPending.into());
+            }
             let committed = self.entries.get(&report.report.trade_id);
             if let Some(old) = committed.or_else(|| seen.get(&report.report.trade_id).copied()) {
                 anyhow::ensure!(
                     same_facts(old, report)
+                        && (old.raw.settlement_id.is_empty()
+                            || report.raw.settlement_id.is_empty()
+                            || old.raw.settlement_id == report.raw.settlement_id)
                         && old.report.last_qty == report.report.last_qty
                         && old.report.commission == report.report.commission,
                     "Predict settlement allocation changed during replay"
@@ -891,12 +1055,16 @@ impl FillEvidence {
                     .ids
                     .insert(report.report.trade_id);
                 entry.insert(report.clone());
-            } else if let Some(tx) = report.raw.transaction_hash {
-                self.entries
+            } else {
+                let old = &mut self
+                    .entries
                     .get_mut(&report.report.trade_id)
                     .expect("existing settlement")
-                    .raw
-                    .transaction_hash = Some(tx);
+                    .raw;
+                if old.settlement_id.is_empty() {
+                    old.settlement_id.clone_from(&report.raw.settlement_id);
+                }
+                old.transaction_hash = old.transaction_hash.or(report.raw.transaction_hash);
             }
         }
         Ok(())

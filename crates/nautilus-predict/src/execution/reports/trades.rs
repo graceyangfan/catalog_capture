@@ -438,6 +438,7 @@ pub(in crate::execution) fn prepare_match_reports<O: context::OrderView>(
                     transaction_hash: Some(row.transaction_hash),
                 },
             };
+            evidence.resolve_rest(&mut report, hash, order)?;
             if let Some(previous) = reports.get(&report.report.trade_id) {
                 report.report.report_id = previous.report.report_id;
                 anyhow::ensure!(

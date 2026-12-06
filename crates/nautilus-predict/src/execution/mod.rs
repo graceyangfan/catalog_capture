@@ -24,6 +24,7 @@ mod metadata;
 pub mod observations;
 mod orders;
 pub mod parse;
+mod receipt;
 mod recovery;
 mod reports;
 mod wallet;

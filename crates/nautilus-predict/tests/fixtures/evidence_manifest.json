@@ -2517,6 +2517,18 @@
       "sha256": "59a0b52682189090b57e667f005c9761d9d20d82cdbcbbbdac882d1271e88c8c"
     },
     {
+      "path": "tests/fixtures/private_api/synthetic_buy_receipt.json",
+      "tier": "synthetic",
+      "bytes": 4526,
+      "sha256": "009fca6c6e522ca6bf5a920b3f19d6ffa9d8e81d1440ce44eb76365d8d48f930"
+    },
+    {
+      "path": "tests/fixtures/private_api/synthetic_sell_receipt.json",
+      "tier": "synthetic",
+      "bytes": 4526,
+      "sha256": "1a7bf70c94780df9f22762629b7c292d5d202c41503c5ed804e56f3b6b9f99ca"
+    },
+    {
       "path": "tests/fixtures/private_api/thin_node_native_bootstrap_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 11530,

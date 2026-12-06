@@ -617,12 +617,31 @@ impl PredictExecutionClient {
             .expect("settlement recovery poisoned")
             .reconnect();
         self.start_maintenance_timer()?;
+        let wallet_context = wallet::WalletReportContext {
+            instruments: Arc::clone(&self.metadata.instruments),
+            orders: Arc::clone(&self.orders),
+            rest_ids: Arc::clone(&self.rest_order_ids),
+            sync: Arc::clone(&self.account_sync),
+            pending: Arc::clone(&self.pending_submissions),
+            fill_evidence: Arc::clone(&self.fill_evidence),
+            settlement_recovery: Arc::clone(&self.settlement_recovery),
+            metadata_notify: Arc::clone(&self.metadata.notify),
+            account_refresh_required: Arc::clone(&self.account_refresh_required),
+            allow_share_fees: self.config.account_state_mode == PredictAccountStateMode::Reported,
+            emitter: self.emitter.clone(),
+            account: self.config.account_id,
+            wallet: self.config.session.account_address(),
+            clock: self.clock,
+            latency: self.config.latency.clone(),
+            data_sender: self.data_sender.clone(),
+        };
         if let Some(url) = self.config.bsc_ws_url.clone() {
             anyhow::ensure!(
                 self.maintenance_clock.is_some(),
                 "BSC fill recovery requires the Native clock"
             );
             let observer = super::chain_logs::Observer {
+                publisher: Some(wallet_context.clone()),
                 checkpoint: self.bsc_checkpoint.clone(),
                 orders: self.orders.clone(),
                 evidence: self.fill_evidence.clone(),
@@ -687,25 +706,7 @@ impl PredictExecutionClient {
                 ws,
                 self.tasks.cancellation_token(),
                 Arc::clone(&self.healthy),
-                wallet::WalletReportContext {
-                    instruments: Arc::clone(&self.metadata.instruments),
-                    orders: Arc::clone(&self.orders),
-                    rest_ids: Arc::clone(&self.rest_order_ids),
-                    sync: Arc::clone(&self.account_sync),
-                    pending: Arc::clone(&self.pending_submissions),
-                    fill_evidence: Arc::clone(&self.fill_evidence),
-                    settlement_recovery: Arc::clone(&self.settlement_recovery),
-                    metadata_notify: Arc::clone(&self.metadata.notify),
-                    account_refresh_required: Arc::clone(&self.account_refresh_required),
-                    allow_share_fees: self.config.account_state_mode
-                        == PredictAccountStateMode::Reported,
-                    emitter: self.emitter.clone(),
-                    account: self.config.account_id,
-                    wallet: self.config.session.account_address(),
-                    clock: self.clock,
-                    latency: self.config.latency.clone(),
-                    data_sender: self.data_sender.clone(),
-                },
+                wallet_context,
             ),
         );
         match task {

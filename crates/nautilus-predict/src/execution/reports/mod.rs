@@ -262,6 +262,11 @@ fn prepare_target_report(
         observed,
     )?;
     super::chain_logs::check_coverage(&evidence.chain_logs, venue_id, fills.iter())?;
+    ids.extend(
+        fills
+            .iter()
+            .filter_map(super::fills::BufferedFill::venue_alias),
+    );
     evidence.validate_cancel(&report, &ids)?;
     Ok((report, fills))
 }
@@ -695,6 +700,18 @@ impl PredictExecutionClient {
                 for fill in &fills {
                     if !current.has_applied_fill(fill.report.trade_id) {
                         facts.queue(std::slice::from_ref(fill))?;
+                    }
+                }
+                // REST joins the venue settlement requested by a wallet Success to
+                // an already queued/applied chain ID. Future application owns the
+                // canonical ID; the venue alias no longer needs a separate query.
+                for fill in &fills {
+                    if let Some(venue_trade) = fill.venue_alias() {
+                        let mut pending = recovery.lock().expect("settlement recovery poisoned");
+                        pending.resolved(client_id, venue_trade);
+                        if !current.has_applied_fill(fill.report.trade_id) {
+                            pending.request(client_id, fill.report.trade_id);
+                        }
                     }
                 }
                 if gap.is_some() {

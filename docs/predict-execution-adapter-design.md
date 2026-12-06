@@ -303,18 +303,31 @@ must pass the URL to `PredictExecutionClientConfig::bsc_ws_url` and supply the
 Native reconciliation clock. A provider-specific URL belongs in local configuration.
 
 The execution client shares one WSS connection across its orders. The endpoint
-must support `eth_subscribe` for logs, `eth_getBlockByNumber` with the
-`finalized` tag, and `eth_getLogs` for recovery. Verify all three from the
+must support `eth_subscribe` for logs, `eth_getTransactionReceipt`, `eth_getBlockByNumber` with the
+`finalized` tag, and `eth_getLogs` for recovery. Verify these methods from the
 deployment host. The [BNB Chain endpoint guide](https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/)
 lists public mainnet endpoints with restricted log queries.
 
-The listener matches exchange `OrderFilled` logs against the locally registered
-signed order hash and outcome token. A match protects the observed shares and
-schedules a REST query for the original order. Wallet success and REST settlement
-history use the same Native trade ID derived from the settlement ID and order hash.
-Replaying the chain log adds no fill. On reconnect, the client backfills from its
-in-memory block checkpoint. Removed logs require a finalized rescan and original-order
-reconciliation before the adapter releases the affected evidence.
+An owned live log starts a receipt request on the same WSS connection. A successful
+single-maker/taker match can produce a Native fill as soon as the receipt verifies
+the order, contract, outcome, both gross amounts and both wallet net transfers.
+The timestamp on this report is the adapter observation time. Wallet Success
+continues to publish while the receipt request is in flight. Multi-leg receipts,
+ambiguous fees and malformed replies use the existing settlement recovery path.
+
+The first validated source queues its report under the shared fill-evidence lock.
+A receipt-first trade ID binds the transaction and signed order. REST history
+links this identity to the venue settlement ID. One execution covering the whole
+signed base quantity also lets the adapter recognize a complete wallet replay.
+Equal partial executions require identity evidence. An unresolved wallet Success
+retains a targeted recovery request. Repeated confirmed reports leave the order
+and net inventory unchanged.
+
+The fast path observes inclusion before finality. On reconnect the client rescans
+from the in-memory block checkpoint. A removed log requires finalized rescan
+and targeted reconciliation. If an orphaned receipt already reached a strategy,
+its actions can require operator reconciliation. The quantity-commission engine
+currently rejects voids of fills carrying share fees.
 
 The Rust client warns when the feed is interrupted. For a per-fill comparison of
 BSC and wallet arrival times, use the [validation guide](reference/predict-validation.md#comparing-fill-arrivals).
