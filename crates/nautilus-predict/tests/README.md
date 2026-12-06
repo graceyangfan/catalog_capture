@@ -74,33 +74,17 @@ Run the ordinary suite first, then select these additional offline integrations:
 ./scripts/cargo.sh test -p nautilus-predict --features execution --locked --test private_ws repeated_reconnects_deliver_each_epoch_once_and_close_the_session -- --ignored --exact --test-threads=1
 ```
 
-Restart tests launch an isolated loopback Redis and use new LiveNode/Cache/strategy
-instances; they do not simulate an OS crash or Redis data loss. A repeated order
-query reads one status and, for a matched order, its trade history. Final Native
-trade IDs, quantities, cash and exit counts must remain unchanged by duplicate
-recovery. Snapshot signals use distinct venue millisecond timestamps.
-
-The reconnect check exercises 16 connections on each supported transport, stale
-ACK rejection, per-epoch delivery and close. It preserves Native's reconnect
-backoff, including its 10-second cap, and takes several minutes.
-
-`continuous::extended_callbacks_with_suspended_recovery` reuses the existing
-Strategy/LiveNode replay for 1,000 maker replacements with 1,000 retained active
-orders, and 500 simulated taker commands, each with a baseline and a held-query
-case. It checks callbacks, request counts, final state and telemetry loss. This is
-a finite synthetic workload, not production latency or unattended uptime evidence.
-Actual read-only authentication/query probes are documented in the
-[probe guide](../../../docs/how_to/predict-private-api-tests.md); real matching
-and settlement remain separate supervised validation.
+The restart test needs a local Redis executable. It creates fresh LiveNode,
+cache and strategy instances and checks that recovery preserves trade IDs,
+quantities and cash. The reconnect test checks stale acknowledgements and
+per-connection delivery on both transports. Allow several minutes for backoff.
 
 ## Evidence and Python controls
 
-[fixtures/evidence_manifest.json](fixtures/evidence_manifest.json) records bytes,
-SHA-256 and evidence tiers. Primary captures are immutable. Synthetic faults,
-derived replay, SDK vectors and analysis remain separately labeled. Add only
-completed distinct captures with `python3 tests/predict_evidence.py --refresh`.
-Review a completed resting recording with --run <directory>; do not rerun its
-live supervisor to inspect old evidence.
+Run `python3 tests/predict_evidence.py` to check fixture integrity. The
+[fixture guide](fixtures/private_api/README.md) explains the evidence tiers.
+Use `python3 tests/predict_evidence.py --run <directory>` to inspect a
+completed local resting-order run.
 
 Python supervisor/evidence controls are offline; recorder tests use localhost:
 
