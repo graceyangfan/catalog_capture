@@ -55,7 +55,7 @@ async fn wallet_gap_during_cancel_preflight_still_allows_authenticated_removal()
             .unwrap()
             .is_closed()
     );
-    assert!(client.cancel_order(cancel(&order)).is_err());
+    client.cancel_order(cancel(&order)).unwrap();
     assert_eq!(server.state.removals.lock().unwrap().len(), 1);
     client.disconnect().await.unwrap();
 }
@@ -140,8 +140,19 @@ async fn acknowledged_removal_flows_through_native_engine_and_portfolio() {
     );
     // The SDK represents no requested expiry as 2100-01-01, including GTC orders.
     server.state.orders.lock().unwrap()[0]["data"]["order"]["expiration"] = json!(4102444800i64);
-    client.cancel_order(cancel(&order)).unwrap();
-    assert!(client.cancel_order(cancel(&order)).is_err());
+    let original = cancel(&order);
+    client.cancel_order(original.clone()).unwrap();
+    client.cancel_order(original.clone()).unwrap();
+    let duplicate = cancel(&order);
+    client.cancel_order(duplicate.clone()).unwrap();
+    let ExecutionEvent::Order(denial @ OrderEventAny::CancelDenied(_)) = next(&mut rx).await else {
+        panic!("only the conflicting command should be denied");
+    };
+    assert!(
+        matches!(&denial, OrderEventAny::CancelDenied(e) if e.causation_id == Some(duplicate.command_id))
+    );
+    engine(&cache).process(&denial);
+    client.cancel_order(original.clone()).unwrap();
     server.confirm_cancel(event("orderCancelled", 1), 1).await;
     let ExecutionEvent::Order(event @ OrderEventAny::Canceled(_)) = next(&mut rx).await else {
         panic!("native canceled event");
@@ -156,9 +167,11 @@ async fn acknowledged_removal_flows_through_native_engine_and_portfolio() {
             .status(),
         OrderStatus::Accepted
     );
-    assert!(client.cancel_order(cancel(&order)).is_err());
+    client.cancel_order(original).unwrap();
     let mut engine = engine(&cache);
     engine.process(&event);
+    client.cancel_order(cancel(&order)).unwrap();
+    assert_eq!(server.state.removals.lock().unwrap().len(), 1);
     apply_account(&mut rx).await;
     assert_eq!(
         cache
@@ -307,7 +320,7 @@ async fn only_definitive_rejection_emits_cancel_rejected_and_ambiguous_writes_st
                 .await
                 .is_err()
             );
-            assert!(client.cancel_order(cancel(&order)).is_err());
+            client.cancel_order(cancel(&order)).unwrap();
         }
         assert_eq!(
             cache
@@ -469,7 +482,7 @@ async fn wallet_disconnect_keeps_removal_unresolved() {
             .unwrap()
             .is_closed()
     );
-    assert!(client.cancel_order(cancel(&order)).is_err());
+    client.cancel_order(cancel(&order)).unwrap();
     assert_eq!(server.state.removals.lock().unwrap().len(), 1);
     client.disconnect().await.unwrap();
 }
@@ -650,7 +663,7 @@ async fn verified_wallet_numeric_id_skips_cancel_get_and_survives_wallet_gap() {
             .unwrap()
             .is_closed()
     );
-    assert!(client.cancel_order(cancel(&order)).is_err());
+    client.cancel_order(cancel(&order)).unwrap();
     assert_eq!(server.state.removals.lock().unwrap().len(), 1);
     assert!(server.state.order_requests.lock().unwrap().is_empty());
     client.disconnect().await.unwrap();

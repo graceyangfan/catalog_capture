@@ -368,11 +368,45 @@ async fn run(mode: &str, saved: Option<&Value>) -> Value {
         if mode != "rejected" && filled != 100 {
             private.state.open_orders.lock().unwrap().push(row);
         }
+        let conflict = |count: usize| {
+            let cache = &cache;
+            let journal = &journal;
+            async move {
+                let order = cache.borrow().orders(None, None, None, None, None)[0].clone();
+                assert!(!order.is_closed());
+                msgbus::send_trading_command(
+                    nautilus_common::msgbus::MessagingSwitchboard::exec_engine_queue_execute(),
+                    nautilus_common::messages::execution::TradingCommand::CancelOrder(
+                        super::cancellations::cancel(&order),
+                    ),
+                );
+                exit_orders::barrier("conflicting cancel denied", || {
+                    journal
+                        .borrow()
+                        .iter()
+                        .filter(|row| row["type"] == "CancelDenied")
+                        .count()
+                        == count
+                })
+                .await;
+                assert!(
+                    !cache
+                        .borrow()
+                        .order(&order.client_order_id())
+                        .unwrap()
+                        .is_closed()
+                );
+            }
+        };
+        if mode == "duplicate" {
+            conflict(1).await;
+            assert!(private.state.removals.lock().unwrap().is_empty());
+        }
         gate.notify_one();
         if let Some(release) = private.state.order_gate.lock().unwrap().take() {
             release.notify_one();
         }
-        if mode == "wallet" || mode == "cancel_all" || mode == "gtd" {
+        if matches!(mode, "wallet" | "cancel_all" | "gtd" | "duplicate") {
             let mut accepted = exit_orders::wire_event(&body, "orderAccepted", 1, Decimal::ZERO);
             if let Some(saved) = saved {
                 let mut replay = saved["wallet"][0].clone();
@@ -384,6 +418,12 @@ async fn run(mode: &str, saved: Option<&Value>) -> Value {
             wallet.extend([accepted.clone(), accepted.clone()]);
             private.wallet(accepted.clone());
             private.wallet(accepted);
+        }
+        if mode == "duplicate" {
+            // The original deferred command has reached the venue but no terminal
+            // wallet event has arrived. Route a new command through the engine.
+            private.after_remove(1).await;
+            conflict(2).await;
         }
         if expect_remove {
             private
@@ -517,6 +557,18 @@ async fn run(mode: &str, saved: Option<&Value>) -> Value {
     live.dispose();
     public_task.abort();
     result
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn duplicate_after_deferred_cancel_keeps_node_running_until_terminal_feedback() {
+    let result = run("duplicate", None).await;
+    let feedback = result["feedback"].as_array().unwrap();
+    for (kind, count) in [("CancelDenied", 2), ("Canceled", 1)] {
+        assert_eq!(
+            feedback.iter().filter(|row| row["type"] == kind).count(),
+            count
+        );
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -52,22 +52,23 @@ use crate::{
 
 // Tracks outstanding commands only, never order status, balances or position state. Ambiguous
 // writes retain ownership until a terminal native event resolves the order.
-pub(in crate::execution) type PendingCancels = Arc<Mutex<HashSet<ClientOrderId>>>;
+pub(in crate::execution) type PendingCancels = Arc<Mutex<HashMap<ClientOrderId, UUID4>>>;
 // Only unsent command intent. Native Cache remains authoritative for order state.
 pub(in crate::execution) type DeferredCancels = Arc<Mutex<HashMap<ClientOrderId, CancelOrder>>>;
 
 struct CancelGuard {
     pending: PendingCancels,
     id: ClientOrderId,
+    command_id: UUID4,
     retain: bool,
 }
 impl Drop for CancelGuard {
     fn drop(&mut self) {
         if !self.retain {
-            self.pending
-                .lock()
-                .expect("pending cancels poisoned")
-                .remove(&self.id);
+            let mut pending = self.pending.lock().expect("pending cancels poisoned");
+            if pending.get(&self.id) == Some(&self.command_id) {
+                pending.remove(&self.id);
+            }
         }
     }
 }
@@ -231,14 +232,26 @@ impl PredictExecutionClient {
                     || cmd
                         .venue_order_id
                         .is_some_and(|id| Some(id) != order.venue_order_id())
-                    || order.is_closed()
+                {
+                    return Err(error);
+                }
+                // A terminal update can beat dispatch. Replaying the original command
+                // must not deny it, including while the session is reconnecting.
+                if order.is_closed()
                     || self
                         .pending_cancels
                         .lock()
                         .expect("pending cancels poisoned")
-                        .contains(&cmd.client_order_id)
+                        .get(&cmd.client_order_id)
+                        == Some(&cmd.command_id)
+                    || self
+                        .deferred_cancels
+                        .lock()
+                        .expect("deferred cancels poisoned")
+                        .get(&cmd.client_order_id)
+                        .is_some_and(|original| original.command_id == cmd.command_id)
                 {
-                    return Err(error);
+                    return Ok(None);
                 }
                 drop(cache);
                 let now = self.clock.get_time_ns();
@@ -296,10 +309,9 @@ impl PredictExecutionClient {
                     .is_none_or(|id| Some(id) == order.venue_order_id()),
             "Predict cancel identity differs from the cached order"
         );
-        anyhow::ensure!(
-            !order.is_closed(),
-            "Predict cancel requires an active order"
-        );
+        if order.is_closed() {
+            return Ok(None);
+        }
         if order.ts_accepted().is_none() {
             anyhow::ensure!(
                 self.pending_submissions
@@ -311,11 +323,17 @@ impl PredictExecutionClient {
             );
             // Like Polymarket, wait for venue identity without another query/retry loop.
             // The Native event observer releases this command or drops it at terminal.
-            self.deferred_cancels
+            let mut deferred = self
+                .deferred_cancels
                 .lock()
-                .expect("deferred cancels poisoned")
+                .expect("deferred cancels poisoned");
+            let original = deferred
                 .entry(cmd.client_order_id)
                 .or_insert_with(|| cmd.clone());
+            anyhow::ensure!(
+                original.command_id == cmd.command_id,
+                "Predict cancellation already deferred"
+            );
             return Ok(None);
         }
         let venue_id = order
@@ -333,16 +351,28 @@ impl PredictExecutionClient {
         let instrument = instrument.clone();
         drop(order);
         drop(cache);
-        anyhow::ensure!(
-            self.pending_cancels
+        {
+            let mut pending = self
+                .pending_cancels
                 .lock()
-                .expect("pending cancels poisoned")
-                .insert(cmd.client_order_id),
-            "Predict cancellation is already in flight or unresolved"
-        );
+                .expect("pending cancels poisoned");
+            match pending.entry(cmd.client_order_id) {
+                std::collections::hash_map::Entry::Occupied(original) => {
+                    anyhow::ensure!(
+                        *original.get() == cmd.command_id,
+                        "Predict cancellation is already in flight or unresolved"
+                    );
+                    return Ok(None);
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(cmd.command_id);
+                }
+            }
+        }
         let guard = CancelGuard {
             pending: Arc::clone(&self.pending_cancels),
             id: cmd.client_order_id,
+            command_id: cmd.command_id,
             retain: false,
         };
         let worker = CancelWorker {

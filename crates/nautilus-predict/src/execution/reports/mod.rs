@@ -75,7 +75,7 @@ impl HistoryRead {
             .pending_cancels
             .lock()
             .expect("pending cancels poisoned")
-            .contains(&id)
+            .contains_key(&id)
         {
             Self::CheckHistory
         } else {
