@@ -810,7 +810,7 @@ fn unresolved_commands_do_not_prevent_account_refresh() {
                 .pending_cancels
                 .lock()
                 .unwrap()
-                .insert(order.client_order_id());
+                .insert(order.client_order_id(), UUID4::new());
         }
         f.client.core.set_connected();
         f.client.healthy.store(true, Ordering::Release);
@@ -881,7 +881,7 @@ fn reset_preserves_unresolved_cancel_ownership_until_reconciled() {
         .pending_cancels
         .lock()
         .unwrap()
-        .insert(order.client_order_id());
+        .insert(order.client_order_id(), UUID4::new());
     assert!(
         f.client
             .reset()
@@ -894,7 +894,7 @@ fn reset_preserves_unresolved_cancel_ownership_until_reconciled() {
             .pending_cancels
             .lock()
             .unwrap()
-            .contains(&order.client_order_id())
+            .contains_key(&order.client_order_id())
     );
     assert!(
         f.client

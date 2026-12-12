@@ -78,6 +78,30 @@ pub(super) fn parse_order_status_report<O: context::OrderView, C>(
         fills.iter().all(|fill| fill.report.venue_order_id == id),
         "Predict report received a different order's match group"
     );
+    // The order and history endpoints can lag a queued receipt or a fully
+    // applied fill. Do not publish a competing status on incomplete evidence.
+    if (amount.is_zero() || fills.is_empty())
+        && matches!(
+            row.status,
+            PredictOrderStatus::Open | PredictOrderStatus::Cancelled | PredictOrderStatus::Expired
+        )
+        && (order.status() == OrderStatus::Filled || !fills.is_empty())
+    {
+        validate_rest_order_terms_for_hash(
+            row,
+            order,
+            instrument,
+            context.account_id,
+            context.wallet,
+            id,
+            context.use_gtd,
+        )?;
+        anyhow::ensure!(
+            order.venue_order_id().is_none_or(|owner| owner == id),
+            "Predict recovery lost native order ownership"
+        );
+        return Err(super::recovery::HistoryPending.into());
+    }
     if row.status == PredictOrderStatus::Cancelled && !amount.is_zero() && fills.is_empty() {
         return Err(super::recovery::HistoryPending.into());
     }
@@ -169,7 +193,32 @@ fn filled_order_report<O: context::OrderView, C>(
         raw <= submitted && qty <= order.submitted_quantity().as_decimal(),
         "Predict recovery history contradicts cumulative native fills"
     );
+    // Only compare cumulative units when the row uses signed-share wei.
+    let share_cumulative = row.amount.parse::<U256>().ok() == Some(submitted);
+    let complete_share_cumulative =
+        share_cumulative && row.amount_filled.parse::<U256>().ok() == Some(raw);
     let status = match row.status {
+        // A stale lifecycle label cannot cancel a fully executed LIMIT. Require
+        // every applied trade and the original signed size, not just a status.
+        PredictOrderStatus::Open | PredictOrderStatus::Cancelled | PredictOrderStatus::Expired
+            if order.order_type() == OrderType::Limit
+                && order.status() == OrderStatus::Filled
+                && order.filled_qty() == order.submitted_quantity() =>
+        {
+            if !complete_history
+                || raw != submitted
+                || (share_cumulative && !complete_share_cumulative)
+            {
+                return Err(super::recovery::HistoryPending.into());
+            }
+            for fill in fills {
+                anyhow::ensure!(
+                    validate_applied_fill(&fill.report, order)?,
+                    "Predict terminal history contains an unknown execution"
+                );
+            }
+            OrderStatus::Filled
+        }
         // The order row is sampled before trade history. A wallet terminal
         // arriving during that IO supersedes OPEN, not the real executions
         // collected with it. Preserve closure while delivering those fills.
@@ -210,9 +259,6 @@ fn filled_order_report<O: context::OrderView, C>(
     // Where this row explicitly uses signed-share wei for `amount`, its
     // cumulative provides an additional fence against lagging match history.
     // Other endpoint amount models are not converted or guessed here.
-    let share_cumulative = row.amount.parse::<U256>().ok() == Some(submitted);
-    let complete_share_cumulative =
-        share_cumulative && row.amount_filled.parse::<U256>().ok() == Some(raw);
     if status == OrderStatus::Canceled && share_cumulative && !complete_share_cumulative {
         return Err(super::recovery::HistoryPending.into());
     }

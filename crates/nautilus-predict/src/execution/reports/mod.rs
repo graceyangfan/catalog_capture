@@ -809,3 +809,7 @@ impl PredictExecutionClient {
         Ok(Some(report))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/terminal_race.rs"]
+mod terminal_race;
