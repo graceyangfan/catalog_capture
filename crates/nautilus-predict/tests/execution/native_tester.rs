@@ -434,20 +434,11 @@ async fn run(case: &str, saved: Option<&Value>) -> Value {
             serde_json::from_value(saved["testerConfig"].clone()).unwrap();
         saved_config.validate().unwrap();
         assert_eq!(serde_json::to_value(saved_config).unwrap(), tester_config);
+        // A callback can initialize the replacement before the generic
+        // Canceled notification for its predecessor is delivered.
         assert_eq!(
-            saved["feedback"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|e| match e["type"].as_str() {
-                    Some("ModifyRejected") => json!("ModifyDenied"),
-                    _ => e["type"].clone(),
-                })
-                .collect::<Vec<_>>(),
-            observed
-                .iter()
-                .map(|e| e["type"].clone())
-                .collect::<Vec<_>>()
+            feedback_by_order(saved["feedback"].as_array().unwrap()),
+            feedback_by_order(&observed),
         );
         assert_eq!(
             saved["removalResponses"],
@@ -477,6 +468,19 @@ async fn run(case: &str, saved: Option<&Value>) -> Value {
     live.dispose();
     public_task.abort();
     output
+}
+
+fn feedback_by_order(events: &[Value]) -> Vec<Vec<&str>> {
+    let mut orders = indexmap::IndexMap::<&str, Vec<&str>>::new();
+    for event in events {
+        let order_id = event["clientOrderId"].as_str().unwrap();
+        let kind = match event["type"].as_str().unwrap() {
+            "ModifyRejected" => "ModifyDenied",
+            kind => kind,
+        };
+        orders.entry(order_id).or_default().push(kind);
+    }
+    orders.into_values().collect()
 }
 
 #[tokio::test(flavor = "current_thread")]

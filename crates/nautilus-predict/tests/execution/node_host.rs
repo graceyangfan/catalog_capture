@@ -529,6 +529,27 @@ async fn fixture_with_market(writes: bool, removals: usize, def: Value) -> HostF
         task,
     }
 }
+fn order_feedback(events: &[Value]) -> Vec<&str> {
+    let mut kinds: Vec<_> = events
+        .iter()
+        .map(|event| match event["type"].as_str().unwrap() {
+            "ModifyRejected" => "ModifyDenied",
+            kind => kind,
+        })
+        .collect();
+    // Generic feedback can trail a command issued from the corresponding
+    // typed callback. Preserve the order of unrelated events.
+    for i in 1..kinds.len() {
+        if matches!(
+            (kinds[i - 1], kinds[i]),
+            ("PendingUpdate" | "PendingCancel", "Accepted") | ("PendingCancel", "ModifyDenied")
+        ) {
+            kinds.swap(i - 1, i);
+        }
+    }
+    kinds
+}
+
 async fn run_scenario(scenario: Scenario, saved: Option<&Value>) -> Value {
     let writes = !matches!(scenario, Scenario::Observe);
     let custom = matches!(
@@ -951,13 +972,10 @@ async fn run_scenario(scenario: Scenario, saved: Option<&Value>) -> Value {
             .any(|r| r["kind"] == "authenticate")
     );
     if let Some(saved) = saved {
-        let mut expected = saved["feedback"].clone();
-        for event in expected.as_array_mut().unwrap() {
-            if event["type"] == "ModifyRejected" {
-                event["type"] = json!("ModifyDenied");
-            }
-        }
-        assert_eq!(expected, json!(events.borrow().clone()));
+        assert_eq!(
+            order_feedback(saved["feedback"].as_array().unwrap()),
+            order_feedback(&events.borrow()),
+        );
     }
     let mut out = json!({"source":"synthetic loopback actual product Rust host + Native LiveNode; not mainnet","writesEnabledInFixture":writes,"nativeRiskBypassed":false,"discoveredMarket":42,"marketDefinition":def,"trace":trace.lock().unwrap().clone(),"books":frames,"wallet":wallet,"quotes":quotes.borrow().clone(),"requests":backing.state.creations.lock().unwrap().clone(),"feedback":events.borrow().clone(),"removalResponses":backing.state.removal_responses.lock().unwrap().clone(),"hostPreloadedInstruments":false,"nativeBootstrapLoadedBothInstruments":true,"finalOpen":0,"finalInflight":0,"finalPositions":0,"finalLocked":"0","finalCash":"1000"});
     if custom {

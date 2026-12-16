@@ -296,9 +296,10 @@ async fn filled_atomic_remainder_closes_pending_commands_and_replays_without_new
                     current.apply(pending(&current, pending_status)).unwrap();
                     assert_eq!(current.status(), pending_status);
                     let updates =
-                        nautilus_execution::reconciliation::generate_reconciliation_order_pre_fill_events(
+                        nautilus_execution::reconciliation::generate_reconciliation_order_events(
                             &current,
                             &report,
+                            None,
                             OBSERVED.into(),
                         );
                     assert!(

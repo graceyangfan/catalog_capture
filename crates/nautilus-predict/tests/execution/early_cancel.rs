@@ -536,18 +536,24 @@ async fn run(mode: &str, saved: Option<&Value>) -> Value {
     );
     if let Some(saved) = saved {
         assert_eq!(saved["mode"], mode);
-        assert_eq!(
-            saved["feedback"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|v| v["type"].as_str())
-                .collect::<Vec<_>>(),
-            events
-                .iter()
-                .filter_map(|v| v["type"].as_str())
-                .collect::<Vec<_>>()
-        );
+        let kinds: Vec<_> = events.iter().filter_map(|v| v["type"].as_str()).collect();
+        let archived_kinds: Vec<_> = saved["feedback"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["type"].as_str())
+            .collect();
+        // Native can deliver the generic Submitted notification before or
+        // after a cancellation requested from the typed submission callback.
+        let [initialized, first, second, terminal @ ..] = kinds.as_slice() else {
+            panic!("missing early cancellation callbacks for {mode}");
+        };
+        assert_eq!(*initialized, "Initialized");
+        assert!(matches!(
+            (*first, *second),
+            ("Submitted", "PendingCancel") | ("PendingCancel", "Submitted")
+        ));
+        assert_eq!(terminal, &archived_kinds[3..]);
         assert_eq!(
             saved["removalResponses"],
             json!(private.state.removal_responses.lock().unwrap().clone())
