@@ -257,10 +257,6 @@ async fn recorded_default_market_matrix_closes_without_a_strategy_cancel() {
         "../fixtures/private_api/market_parameter_matrix_no_match_20261024.json"
     ))
     .unwrap();
-    let history: Value = serde_json::from_str(include_str!(
-        "../fixtures/private_api/live_market_history_readonly_20261025.json"
-    ))
-    .unwrap();
     let cases = saved["cases"]
         .as_array()
         .unwrap()
@@ -394,21 +390,13 @@ async fn recorded_default_market_matrix_closes_without_a_strategy_cancel() {
         assert_eq!(case["finalRestStatus"], "CANCELLED");
         assert_eq!(case["finalAmountFilled"], "0");
         assert_eq!(case["openBeforeCleanup"], 0);
-        // Combine original wallet events with a later real historical snapshot.
-        // Rebind identity/signing fields only; retained status/cumulative are venue
-        // facts from those two observations, not a reconstructed REST wrapper.
-        let mut row = history["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|event| event["responseBody"]["data"]["order"]["hash"] == recorded["hash"])
-            .unwrap()["responseBody"]
-            .clone();
-        assert_eq!(row["data"]["status"], case["finalRestStatus"]);
-        assert_eq!(row["data"]["amountFilled"], case["finalAmountFilled"]);
-        for field in ["makerAmount", "takerAmount", "feeRateBps"] {
-            assert_eq!(row["data"]["order"][field], data["order"][field]);
-        }
+        let mut row =
+            json!({"success":true, "data":rest_order_data("CANCELLED", 1, OrderSide::Buy)});
+        row["data"]["status"] = case["finalRestStatus"].clone();
+        row["data"]["amountFilled"] = case["finalAmountFilled"].clone();
+        row["data"]["amount"] = data["order"]["takerAmount"].clone();
+        row["data"]["strategy"] = json!("MARKET");
+        row["data"]["isYieldBearing"] = json!(true);
         row["data"]["order"] = data["order"].clone();
         row["data"]["marketId"] = json!(42);
         row["data"]["id"] = json!("12345");

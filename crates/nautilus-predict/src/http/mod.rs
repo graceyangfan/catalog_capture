@@ -44,6 +44,9 @@ pub use client::PredictHttpClient;
 #[cfg(feature = "execution")]
 pub use private_client::{PredictAuthenticatedHttpClient, PredictPrivateHttpClient};
 
+#[cfg(feature = "execution")]
+pub mod v2;
+
 /// Validates credential-bearing REST origins before any request is constructed.
 #[cfg(feature = "live")]
 pub(crate) fn validated_http_origin(

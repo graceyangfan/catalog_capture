@@ -79,6 +79,11 @@ pub(in crate::execution) fn fill_report_task(
         } else {
             Default::default()
         };
+    let registered_v2 = evidence
+        .lock()
+        .expect("fill evidence poisoned")
+        .v2_orders
+        .clone();
     let expirations = if inventory_recovery {
         core.cache()
             .instruments(&core.venue, None)
@@ -120,6 +125,74 @@ pub(in crate::execution) fn fill_report_task(
                 std::time::Duration::from_secs(config.request_timeout_secs),
                 async {
                     config.session.ensure_account_identity().await?;
+                    if config.v2_reconciliation_enabled() {
+                        let v2_market = if let Some(id) =
+                            cmd.venue_order_id.filter(|id| registered_v2.contains(id))
+                        {
+                            let order = config
+                                .session
+                                .request_v2_order(id.as_str().parse()?)
+                                .await?;
+                            Some(config.session.request_v2_market(order.market_id).await?)
+                        } else if let Some(market_id) = market_id {
+                            match config.session.request_execution_route(market_id).await? {
+                                crate::http::market_models::ExecutionMarket::V2(market) => {
+                                    Some(market)
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(market) = v2_market {
+                            let mut rows = if let Some(id) = cmd.venue_order_id {
+                                config
+                                    .session
+                                    .collect_v2_order_matches(
+                                        market.id,
+                                        id.as_str().parse()?,
+                                        config.report_page_size,
+                                        config.max_report_pages,
+                                    )
+                                    .await?
+                            } else {
+                                config
+                                    .session
+                                    .collect_v2_market_matches(
+                                        market.id,
+                                        config.report_page_size,
+                                        config.max_report_pages,
+                                    )
+                                    .await?
+                            };
+                            if inventory_recovery {
+                                let holdings = config
+                                    .session
+                                    .collect_positions(
+                                        Some(market.id),
+                                        config.report_page_size,
+                                        config.max_report_pages,
+                                    )
+                                    .await?;
+                                let holdings = reports::scope::active_holdings(
+                                    &config,
+                                    holdings,
+                                    &expirations,
+                                    clock.get_time_ns(),
+                                )
+                                .await?;
+                                let selected = reports::scope::required_v2_orders(
+                                    &market, &rows, &holdings, wallet, &known,
+                                )?;
+                                rows.retain(|row| {
+                                    std::iter::once(&row.taker).chain(&row.makers).any(|leg| {
+                                        leg.signer == wallet && selected.contains(&leg.hash)
+                                    })
+                                });
+                            }
+                            return Ok((Vec::new(), Some((market, rows))));
+                        }
+                    }
                     if !inventory_recovery {
                         return config
                             .session
@@ -128,7 +201,8 @@ pub(in crate::execution) fn fill_report_task(
                                 config.report_page_size,
                                 config.max_report_pages,
                             )
-                            .await;
+                            .await
+                            .map(|rows| (rows, None));
                     }
                     let holdings = config
                         .session
@@ -175,15 +249,108 @@ pub(in crate::execution) fn fill_report_task(
                                     && leg.hash.is_some_and(|hash| selected.contains(&hash))
                             })
                     });
-                    Ok::<_, anyhow::Error>(rows)
+                    Ok::<_, anyhow::Error>((rows, None))
                 },
             )
             .await
             .context("Predict match history collection timed out")??;
             Ok((rows, clock.get_time_ns()))
         },
-        move |(rows, ts_init)| {
+        move |((rows, v2), ts_init)| {
             let cache = core.cache();
+            if let Some((market, rows)) = v2 {
+                let mut reports = Vec::new();
+                let mut orders = HashMap::new();
+                let mut precisions = HashMap::new();
+                let mut ids = HashSet::new();
+                let observed = observed_orders.lock().expect("order snapshots poisoned");
+                for row in rows {
+                    for leg in std::iter::once(&row.taker)
+                        .chain(&row.makers)
+                        .filter(|leg| leg.signer == wallet)
+                    {
+                        let id = VenueOrderId::new(format!("{:#x}", leg.hash));
+                        if scope
+                            .venue_order_id
+                            .is_some_and(|requested| requested != id)
+                        {
+                            continue;
+                        }
+                        let outcome = market
+                            .outcomes
+                            .iter()
+                            .find(|outcome| outcome.position_id == leg.position_id)
+                            .context("Predict V2 fill position missing")?;
+                        let instrument_id =
+                            instrument_id_from_outcome(market.id, outcome.index_set)?;
+                        if scope
+                            .instrument_id
+                            .is_some_and(|requested| requested != instrument_id)
+                        {
+                            continue;
+                        }
+                        let instrument = cache
+                            .instrument(&instrument_id)
+                            .context("Predict V2 fill instrument missing")?;
+                        anyhow::ensure!(
+                            instrument.raw_symbol().as_str().parse::<U256>()? == leg.position_id,
+                            "Predict V2 fill instrument differs from position"
+                        );
+                        precisions.insert(id, instrument.size_precision());
+                        let client_id = cache.client_order_id(&id).copied();
+                        if let Some(client_id) = client_id
+                            && let Some(order) = cache.order(&client_id)
+                        {
+                            anyhow::ensure!(
+                                order.account_id() == Some(core.account_id),
+                                "Predict V2 fill has different Native account"
+                            );
+                            orders.entry(id).or_insert_with(|| {
+                                context::WorkerOrder::snapshot(&order, observed.get(&client_id))
+                            });
+                        }
+                        let fill = super::super::v2::buffered_fill(
+                            &row,
+                            &market,
+                            wallet,
+                            leg.hash,
+                            core.account_id,
+                            client_id,
+                            ts_init,
+                        )?;
+                        anyhow::ensure!(
+                            ids.insert(fill.report.trade_id),
+                            "duplicate Predict V2 fill history identity"
+                        );
+                        if let Some(order) = orders.get(&id) {
+                            anyhow::ensure!(
+                                context::OrderView::instrument_id(order.as_ref())
+                                    == fill.report.instrument_id
+                                    && context::OrderView::order_side(order.as_ref())
+                                        == fill.report.order_side,
+                                "Predict V2 fill differs from Native owner"
+                            );
+                        }
+                        reports.push(fill);
+                    }
+                }
+                reports.sort_by_key(|fill| (fill.report.ts_event, fill.report.trade_id));
+                let mut facts = evidence.lock().expect("fill evidence poisoned");
+                facts.prepare_with_orders(
+                    &mut reports,
+                    |id| orders.get(&id).map(AsRef::as_ref),
+                    orders.iter().map(|(id, order)| (*id, order.as_ref())),
+                    &[],
+                    |id| precisions[&id],
+                )?;
+                for id in orders.keys() {
+                    facts.register_v2_order(*id);
+                }
+                facts.commit(&reports)?;
+                filter_report_window(&mut reports, &scope);
+                return Ok(reports.into_iter().map(|fill| fill.report).collect());
+            }
+
             let mut orders = HashMap::new();
             let mut instruments = HashMap::new();
             let observed = observed_orders.lock().expect("order snapshots poisoned");

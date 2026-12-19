@@ -207,6 +207,7 @@ impl WalletReportContext {
                 queued_acceptance: order.queued_acceptance(),
                 normalize: true,
                 allow_share_fees: *allow_share_fees,
+                is_v2: evidence.v2_orders.contains(&id),
             },
         )
         .inspect_err(|error| {
@@ -246,7 +247,10 @@ impl WalletReportContext {
                 return Ok(());
             }
             evidence.validate_wallet_timestamp(&fill)?;
-            if evidence.prepare_wallet(&mut fill, order.as_ref(), instrument.size_precision())? {
+            let duplicate =
+                evidence.prepare_wallet(&mut fill, order.as_ref(), instrument.size_precision())?;
+            evidence.v2_wallet_arrived(&fill, received.unwrap_or_else(std::time::Instant::now));
+            if duplicate {
                 log::info!("Skipping duplicate wallet fill");
                 drop(evidence);
                 self.settlement(event, &order, connection_epoch, received)?;

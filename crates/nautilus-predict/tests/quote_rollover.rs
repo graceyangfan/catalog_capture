@@ -108,15 +108,14 @@ struct VenueState {
     frames: Arc<Mutex<Vec<Value>>>,
     sockets: Arc<Mutex<Vec<mpsc::UnboundedSender<Message>>>>,
 }
-async fn category(RoutePath(slug): RoutePath<String>, State(v): State<VenueState>) -> String {
-    let id = if slug == format!("btc-updown-5m-{}", v.start) {
-        Some(OLD)
-    } else if slug == format!("btc-updown-5m-{}", v.start + 300) {
-        Some(NEW)
-    } else {
-        None
-    };
-    json!({"success":true,"data":{"markets":id.map(|id|vec![market(id)["data"].clone()]).unwrap_or_default()}}).to_string()
+async fn rounds(RoutePath(slug): RoutePath<String>, State(v): State<VenueState>) -> String {
+    assert_eq!(slug, "btc-updown-5m");
+    let rounds = [OLD, NEW].into_iter().enumerate().map(|(index, id)| {
+        let start = chrono::DateTime::from_timestamp((v.start + index as u64 * 300) as i64, 0).unwrap();
+        let end = start + chrono::Duration::minutes(5);
+        json!({"seriesSlug":slug,"protocol":"PREDICT","startsAt":start.to_rfc3339(),"endsAt":end.to_rfc3339(),"markets":[market(id)["data"].clone()]})
+    }).collect::<Vec<_>>();
+    json!({"success":true,"cursor":null,"data":rounds}).to_string()
 }
 async fn definition(RoutePath(id): RoutePath<u64>) -> String {
     assert!([OLD, NEW].contains(&id));
@@ -373,7 +372,7 @@ async fn run_with_capture(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let router = Router::new()
-        .route("/v1/categories/{slug}", get(category))
+        .route("/v1/series/{slug}/rounds", get(rounds))
         .route("/v1/markets/{id}", get(definition))
         .route("/ws", get(websocket))
         .with_state(venue.clone());
@@ -484,6 +483,21 @@ async fn run_with_capture(
             })
             .await;
         }
+        barrier("successor subscribed before the boundary", || {
+            venue
+                .frames
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|frame| frame["data"]["marketId"] == NEW)
+        })
+        .await;
+        assert!(
+            !journal
+                .borrow()
+                .iter()
+                .any(|r| r["type"] == "custom" && r["market"] == NEW)
+        );
         clock.set_time(UnixNanos::from((start + 300) * 1_000_000_000));
         barrier("successor custom and quotes", || {
             journal

@@ -16,5 +16,6 @@
 
 pub mod auth;
 pub mod order;
+pub mod v2;
 pub use auth::PredictAuthSigner;
 pub use order::{PredictOrderHasher, PredictOrderSigner};

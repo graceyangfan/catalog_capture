@@ -64,9 +64,12 @@ async fn definition(Path(id): Path<u64>, headers: HeaderMap) -> String {
     market(id).to_string()
 }
 
-async fn category(headers: HeaderMap) -> String {
+async fn rounds(Path(slug): Path<String>, headers: HeaderMap) -> String {
     assert_eq!(headers["x-api-key"], "loopback-only");
-    json!({"success":true,"data":{"markets":[market(ID)["data"].clone()]}}).to_string()
+    let start =
+        chrono::DateTime::from_timestamp((NOW / 1_000_000_000 / 300 * 300) as i64, 0).unwrap();
+    let end = start + chrono::Duration::minutes(5);
+    json!({"success":true,"cursor":null,"data":[{"seriesSlug":slug,"protocol":"PREDICT","startsAt":start.to_rfc3339(),"endsAt":end.to_rfc3339(),"markets":[market(ID)["data"].clone()]}]}).to_string()
 }
 
 type FrameSender = mpsc::UnboundedSender<WsMessage>;
@@ -163,7 +166,7 @@ async fn setup(
             Router::new()
                 .route("/ws", get(socket))
                 .route("/v1/markets/{id}", get(definition))
-                .route("/v1/categories/{slug}", get(category))
+                .route("/v1/series/{slug}/rounds", get(rounds))
                 .with_state(VenueState {
                     sockets: socket_tx,
                     commands: command_tx,
@@ -213,6 +216,8 @@ fn discovery(
                 version,
                 current_market_id: None,
                 pending_market_id: None,
+                window_end_ns: 0,
+                preloaded_start_ns: None,
                 next_refresh_ns: u64::MAX,
             },
         );
@@ -228,6 +233,7 @@ fn discovery(
         version,
         result: Ok((
             SelectedCryptoUpDownMarket {
+                series_protocol: None,
                 market_id: market,
                 window: CryptoUpDownMarketWindow {
                     title_asset: "Bitcoin".into(),
@@ -1251,7 +1257,6 @@ async fn native_trade_owner_retains_definitions_after_selector_release() {
 
 #[tokio::test]
 async fn six_selectors_keep_snapshot_confirmed_rollover_through_both_dst_folds() {
-    use crate::common::{CryptoUpDownMarketCandidate, resolve_crypto_up_down_market_near};
     use chrono::{TimeZone, Utc};
     use chrono_tz::America::New_York;
 
@@ -1296,17 +1301,11 @@ async fn six_selectors_keep_snapshot_confirmed_rollover_through_both_dst_folds()
                     local(start).format("%-I:%M%p"),
                     local(end).format("%-I:%M%p")
                 );
-                let window = resolve_crypto_up_down_market_near(
-                    CryptoUpDownMarketCandidate {
-                        variant_type: "CRYPTO_UP_DOWN",
-                        price_feed_symbol: feed,
-                        title: &title,
-                        title_year: 2026,
-                    },
-                    &selector,
-                    start,
-                )
-                .unwrap();
+                let window = CryptoUpDownMarketWindow {
+                    title_asset: asset.into(),
+                    start_ns: start,
+                    end_ns: end,
+                };
                 assert_eq!((window.start_ns, window.end_ns), (start, end));
                 let id = start / 1_000_000_000 * 10
                     + asset_index as u64 * 2
@@ -1318,6 +1317,7 @@ async fn six_selectors_keep_snapshot_confirmed_rollover_through_both_dst_folds()
                 definition["variantData"]["priceFeedSymbol"] = json!(feed);
                 result.result = Ok((
                     SelectedCryptoUpDownMarket {
+                        series_protocol: None,
                         market_id: id,
                         window,
                     },

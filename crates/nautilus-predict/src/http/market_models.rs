@@ -47,3 +47,10 @@ impl PredictExecutionMarket {
         PredictExchangeType::from_market_flags(self.is_neg_risk, self.is_yield_bearing)
     }
 }
+
+/// Protocol-specific signing metadata, selected from the venue category.
+#[derive(Clone, Debug)]
+pub(crate) enum ExecutionMarket {
+    Legacy(PredictExecutionMarket),
+    V2(super::v2::PredictV2Market),
+}

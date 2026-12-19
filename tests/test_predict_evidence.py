@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from predict_evidence import CRATE, MANIFEST, inventory, review_resting_run, tier, verify
+from predict_evidence import CRATE, MANIFEST, inventory, refresh, review_resting_run, tier, verify
 from predict_resting_evidence import EvidenceError
 
 
@@ -27,6 +27,23 @@ class EvidenceTests(unittest.TestCase):
                      "exit_only_restart_20261017T053156Z/native_roundtrip.json",
                      "exit_only_restart_20261017T053156Z_independent/wallet_events.jsonl"]:
             self.assertEqual(names["tests/fixtures/private_api/" + name]["tier"], "primary_capture")
+
+    def test_refresh_rejects_recordings_and_rebound_identities(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crate = Path(directory)
+            folder = crate / "tests/fixtures/private_api"
+            folder.mkdir(parents=True)
+            frozen = inventory(crate)
+            path = folder / "recording.json"
+            path.write_text("{}")
+            with self.assertRaises(ValueError):
+                refresh(frozen, crate)
+            path = path.rename(folder / "synthetic_order.json")
+            path.write_text('{"fixtureIdentity": "example"}')
+            with self.assertRaises(ValueError):
+                refresh(frozen, crate)
+            path.write_text('{"source": "synthetic"}')
+            self.assertEqual(refresh(frozen, crate)["entries"][0]["tier"], "synthetic")
 
     def test_changed_and_missing_primary_captures_fail_instead_of_reindexing(self):
         with tempfile.TemporaryDirectory() as directory:

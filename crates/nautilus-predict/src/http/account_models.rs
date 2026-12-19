@@ -93,7 +93,17 @@ pub struct PredictAccountOutcome {
     pub index_set: u32,
     #[serde(with = "decimal_u256")]
     pub on_chain_id: U256,
+    #[serde(default, deserialize_with = "deserialize_optional_position_id")]
+    pub position_id: Option<U256>,
     pub status: Option<PredictOutcomeStatus>,
+}
+
+fn deserialize_optional_position_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<U256>, D::Error> {
+    Option::<String>::deserialize(deserializer)?
+        .map(|value| decimal_u256::parse(&value))
+        .transpose()
 }
 
 /// Resolved outcome result reported by the venue.

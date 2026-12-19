@@ -13,6 +13,11 @@ pub(super) type CreateReply = (u16, u64, Vec<String>);
 
 #[derive(Clone)]
 pub(super) struct VenueState {
+    pub(super) account_address: Arc<Mutex<String>>,
+    pub(super) probe_fee: Arc<Mutex<Option<Value>>>,
+    pub(super) v2_testnet: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) v2_matches: Arc<Mutex<Vec<Value>>>,
+    pub(super) v2_order: Arc<Mutex<Option<Value>>>,
     pub(super) account_requests: Arc<Mutex<usize>>,
     pub(super) account_unavailable: Arc<std::sync::atomic::AtomicBool>,
     pub(super) pages: Arc<Mutex<VecDeque<Value>>>,
@@ -115,7 +120,7 @@ pub(super) async fn account(State(state): State<VenueState>, headers: HeaderMap)
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     json_response(
-        json!({"success":true, "data":{"name":"fixture", "address":WALLET,
+        json!({"success":true, "data":{"name":"fixture", "address":state.account_address.lock().unwrap().clone(),
         "referral":{"code":null,"status":"LOCKED"}, "points":{"total":123}}}),
     )
 }
@@ -434,7 +439,13 @@ pub(super) async fn collateral_rpc(
     }
     let (balance, number, timestamp) = *state.rpc_frame.lock().unwrap();
     let result = match request["method"].as_str().unwrap() {
-        "eth_chainId" => json!("0x38"),
+        "eth_chainId" => json!(
+            if state.v2_testnet.load(std::sync::atomic::Ordering::Acquire) {
+                "0x61"
+            } else {
+                "0x38"
+            }
+        ),
         "eth_getBlockByNumber" => {
             json!({"number":format!("0x{number:x}"),"hash":format!("0x{number:064x}"),"timestamp":format!("0x{timestamp:x}")})
         }
@@ -455,6 +466,12 @@ pub(super) async fn collateral_rpc(
                     .push(format!("0x{}", &data[34..74]));
                 U256::from(balance)
             } else if data.starts_with("0xdd62ed3e") {
+                if state.v2_testnet.load(std::sync::atomic::Ordering::Acquire) {
+                    let spender = nautilus_predict::signing::v2::exchange_contract(
+                        PredictEnvironment::BnbTestnet,
+                    );
+                    assert!(data.ends_with(&format!("{spender:x}")));
+                }
                 *state.admission_allowance.lock().unwrap()
             } else if data.starts_with("0x00fdd58e") {
                 *state.sell_inventory.lock().unwrap()
@@ -472,7 +489,16 @@ pub(super) async fn collateral_rpc(
                     .iter()
                     .position(|exchange| {
                         request["params"][0]["to"]
-                            == format!("{:#x}", exchange.contract(PredictEnvironment::BnbMainnet))
+                            == format!(
+                                "{:#x}",
+                                exchange.contract(
+                                    if state.v2_testnet.load(std::sync::atomic::Ordering::Acquire) {
+                                        PredictEnvironment::BnbTestnet
+                                    } else {
+                                        PredictEnvironment::BnbMainnet
+                                    }
+                                )
+                            )
                     })
                     .expect("known signing exchange");
                 state.nonce_requests.lock().unwrap().push(index);
@@ -547,6 +573,11 @@ pub(super) async fn server(pages: Vec<Value>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let state = VenueState {
+        account_address: Arc::new(Mutex::new(WALLET.to_owned())),
+        probe_fee: Default::default(),
+        v2_testnet: Default::default(),
+        v2_matches: Default::default(),
+        v2_order: Default::default(),
         account_requests: Default::default(),
         account_unavailable: Default::default(),
         match_response_log: Default::default(),
@@ -623,6 +654,23 @@ pub(super) async fn server(pages: Vec<Value>) -> Server {
         .route("/v1/markets/{id}", get(execution_market))
         .route("/v1/markets/{id}/orderbook", get(execution_book))
         .route("/v1/orders/remove", post(remove_orders))
+        .route("/v1/categories/synthetic-v2", get(|| async { json_response(json!({"success":true,"data":{"slug":"synthetic-v2","protocol":"PREDICT"}})) }))
+        .route("/v2/orders", get(|State(state):State<VenueState>| async move {
+            let rows = state.v2_order.lock().unwrap().iter().filter(|row| row["status"] == "OPEN").cloned().collect::<Vec<_>>();
+            json_response(json!({"success":true,"data":rows,"cursor":null}))
+        }).post(create_v2_order))
+        .route("/v2/orders/{hash}", get(read_v2_order))
+        .route("/v2/orders/matches", get(|State(state):State<VenueState>| async move { json_response(json!({"success":true,"data":state.v2_matches.lock().unwrap().clone(),"cursor":null})) }))
+        .route("/v2/orders/remove-by-hash", post(|State(state):State<VenueState>,body:Bytes| async move {
+            let body:Value=serde_json::from_slice(&body).unwrap();
+            state.removals.lock().unwrap().push(body.clone());
+            json_response(json!({"success":true,"removed":body["hashes"],"rejected":[],"noop":[],"pending":[]}))
+        }))
+        .route("/v2/orders/fee-estimate", get(|State(state):State<VenueState>| async move {
+            if let Some(data) = state.probe_fee.lock().unwrap().clone() {
+                return json_response(json!({"success":true,"data":data}));
+            }
+            json_response(json!({"success":true,"data":{"collateral":"62000000000000000000","makerFee":"1","takerFee":"2","maxFee":"2","requiredCollateral":"62000000000000000002","makerFeeBps":100,"takerFeeBps":200}})) }))
         .route("/rpc", post(collateral_rpc))
         .route("/ws", get(websocket))
         .with_state(state.clone());
@@ -686,6 +734,48 @@ pub(super) async fn execution_market(
         "isNegRisk":false,"isYieldBearing":*state.market_yield_bearing.lock().unwrap(),"feeRateBps":*state.market_fee.lock().unwrap(),
         "decimalPrecision":3,"outcomes":[{"name":"Yes","indexSet":1,"onChainId":"11"},{"name":"No","indexSet":2,"onChainId":"22"}]}}),
     )
+}
+
+async fn read_v2_order(State(state): State<VenueState>, uri: Uri) -> Response {
+    let order = state.v2_order.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        uri.path(),
+        format!("/v2/orders/{}", order["hash"].as_str().unwrap())
+    );
+    if !state.removals.lock().unwrap().is_empty() {
+        state
+            .order_requests
+            .lock()
+            .unwrap()
+            .push(uri.path().to_string());
+    }
+    json_response(json!({"success":true,"data":order}))
+}
+
+async fn create_v2_order(State(state): State<VenueState>, body: Bytes) -> Response {
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    if let Some((status, _, _)) = state.create_replies.lock().unwrap().pop_front() {
+        assert_eq!(status, 400);
+        state.creations.lock().unwrap().push(body);
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            json_response(json!({
+                "success":false, "error":"create_order_insufficient_collateral_allowance"
+            })),
+        )
+            .into_response();
+    }
+    let signed = &body["order"];
+    let now = chrono::Utc::now().to_rfc3339();
+    let expires = chrono::DateTime::from_timestamp(signed["expiration"].as_i64().unwrap(), 0)
+        .unwrap()
+        .to_rfc3339();
+    let hash = signed["hash"].clone();
+    *state.v2_order.lock().unwrap() = Some(
+        json!({"id":"12345","hash":hash,"marketId":42,"positionId":signed["positionId"],"side":"BID","timeInForce":body["timeInForce"],"isPostOnly":body["isPostOnly"],"price":body["price"],"amount":signed["takerAmount"],"amountFilled":"0","amountRemaining":signed["takerAmount"],"status":"OPEN","statusReason":null,"createdAt":now,"updatedAt":now,"expiresAt":expires,"removalLockedUntil":null,"matchTxHashArray":[]}),
+    );
+    state.creations.lock().unwrap().push(body);
+    (axum::http::StatusCode::CREATED,json_response(json!({"success":true,"data":{"orderId":"12345","orderHash":hash,"removalLockedUntil":null}}))).into_response()
 }
 
 pub(super) async fn create_order(

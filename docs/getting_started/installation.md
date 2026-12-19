@@ -28,7 +28,7 @@ when you intentionally develop against a different Nautilus checkout.
 
 | Catalog Capture | Nautilus Trader ref |
 |-----------------|---------------------|
-| Current source | `eecbf04a94484de8fab97c87d3c7d63ec418c60c` |
+| Current source | `5df6ca79d83cc2ef8118f09a26167767ad182342` |
 
 Fork repository: [graceyangfan/nautilus_trader](https://github.com/graceyangfan/nautilus_trader),
 branch `codex/quantity-commission-live`. CI checks out the immutable commit above.

@@ -1,5 +1,10 @@
 # Predict execution fixtures
 
+Add only independently synthetic cases under a path containing `synthetic`.
+Invent all identifiers, amounts and timing. Never transform a real session into
+a test case. Keep operational output outside Git. The manifest checks integrity
+and cannot establish anonymity.
+
 Use the [evidence manifest](../evidence_manifest.json) to identify a fixture’s
 origin and verify its contents. Each entry records the file size, SHA-256 digest
 and evidence tier.

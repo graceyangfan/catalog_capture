@@ -52,6 +52,7 @@ pub(super) struct Key {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ObservedFill {
     pub(super) shares: U256,
+    pub(super) v2: Option<crate::blockchain::v2::PredictV2ChainLeg>,
     pub(super) removed: bool,
 }
 pub(super) type OrderLogs = HashMap<VenueOrderId, HashMap<Key, ObservedFill>>;
@@ -65,6 +66,7 @@ pub(super) fn check_coverage<'a>(
         return Ok(());
     };
     let mut expected = HashMap::<B256, U256>::new();
+    let mut fees = HashMap::<B256, U256>::new();
     for (key, observed) in logs {
         if observed.removed {
             return Err(HistoryPending.into());
@@ -73,6 +75,12 @@ pub(super) fn check_coverage<'a>(
         *total = total
             .checked_add(observed.shares)
             .context("chain share amount overflow")?;
+        if let Some(leg) = observed.v2 {
+            let fee = fees.entry(key.tx).or_default();
+            *fee = fee
+                .checked_add(leg.fee)
+                .context("chain fee amount overflow")?;
+        }
     }
     for fill in fills.filter(|fill| fill.report.venue_order_id == id) {
         if let Some(total) = fill
@@ -83,9 +91,15 @@ pub(super) fn check_coverage<'a>(
             *total = total
                 .checked_sub(fill.raw.gross_shares)
                 .ok_or(HistoryPending)?;
+            if let Some(fee) = fill.raw.transaction_hash.and_then(|tx| fees.get_mut(&tx)) {
+                if fill.raw.fee_type != crate::http::account_models::PredictFeeType::Collateral {
+                    return Err(HistoryPending.into());
+                }
+                *fee = fee.checked_sub(fill.raw.fee).ok_or(HistoryPending)?;
+            }
         }
     }
-    if expected.values().any(|v| !v.is_zero()) {
+    if expected.values().chain(fees.values()).any(|v| !v.is_zero()) {
         return Err(HistoryPending.into());
     }
     Ok(())
@@ -121,6 +135,7 @@ pub(super) struct Observer {
     pub evidence: SharedFillEvidence,
     pub instruments: Arc<AtomicMap<InstrumentId, ExecutionInstrument>>,
     pub environment: PredictEnvironment,
+    pub wallet: Address,
 }
 struct Feed<'a> {
     owner: &'a Observer,
@@ -130,10 +145,28 @@ struct Feed<'a> {
     subscription: Option<String>,
     topic: B256,
     addresses: [Address; 4],
+    v2_address: Address,
 }
 
 impl Feed<'_> {
-    fn ingest(&self, value: Value, finalized: bool) -> anyhow::Result<Option<(VenueOrderId, Key)>> {
+    fn ingest(&self, value: Value, finalized: bool) -> anyhow::Result<Vec<(VenueOrderId, Key)>> {
+        if value
+            .pointer("/topics/0")
+            .and_then(Value::as_str)
+            .is_some_and(|topic| {
+                topic.parse::<B256>().ok() == Some(crate::blockchain::v2::MATCH_TOPIC)
+            })
+        {
+            return self.ingest_v2(value, finalized);
+        }
+        Ok(self.ingest_legacy(value, finalized)?.into_iter().collect())
+    }
+
+    fn ingest_legacy(
+        &self,
+        value: Value,
+        finalized: bool,
+    ) -> anyhow::Result<Option<(VenueOrderId, Key)>> {
         // Never intern hashes belonging to other participants.
         let Some(h) = value
             .pointer("/topics/1")
@@ -171,7 +204,7 @@ impl Feed<'_> {
             .as_ref()
         {
             ensure!(
-                m.market.exchange().contract(self.owner.environment) == row.address,
+                matches!(m.market.as_ref(), crate::http::market_models::ExecutionMarket::Legacy(market) if market.exchange().contract(self.owner.environment) == row.address),
                 "exchange mismatch"
             );
         }
@@ -195,34 +228,131 @@ impl Feed<'_> {
             tx: row.transaction_hash,
             index: number(&row.log_index)?,
         };
+        self.record(
+            id,
+            key,
+            ObservedFill {
+                shares,
+                v2: None,
+                removed: row.removed,
+            },
+            order.client_order_id(),
+            finalized,
+        )
+    }
+
+    fn ingest_v2(&self, value: Value, finalized: bool) -> anyhow::Result<Vec<(VenueOrderId, Key)>> {
+        // No V2 participant is indexed. Do not retain or intern foreign order hashes.
+        let matched = crate::blockchain::v2::PredictV2ChainMatch::from_rpc_log(
+            value,
+            self.owner.environment,
+        )?;
+        let key = Key {
+            height: matched.block_number,
+            block: matched.block_hash,
+            tx: matched.transaction_hash,
+            index: matched.log_index,
+        };
+        let defs = self.owner.instruments.load();
+        let mut owned = Vec::new();
+        for leg in std::iter::once(&matched.taker).chain(&matched.makers) {
+            if leg.maker != self.owner.wallet {
+                continue;
+            }
+            let hash = format!("{:#x}", leg.order_hash);
+            let Some(hash) = ustr::Ustr::from_existing(&hash) else {
+                continue;
+            };
+            let id = VenueOrderId::new(hash.as_str());
+            let order = self
+                .owner
+                .orders
+                .lock()
+                .expect("order snapshots poisoned")
+                .get(&id)
+                .cloned();
+            let Some(order) = order else { continue };
+            let definition = defs
+                .get(&order.instrument_id())
+                .context("missing owned V2 instrument")?;
+            let side = match leg.side {
+                crate::http::v2::PredictV2Side::Bid => nautilus_model::enums::OrderSide::Buy,
+                crate::http::v2::PredictV2Side::Ask => nautilus_model::enums::OrderSide::Sell,
+            };
+            ensure!(
+                definition
+                    .instrument
+                    .raw_symbol()
+                    .as_str()
+                    .parse::<U256>()?
+                    == leg.position_id
+                    && order.order_side() == side,
+                "V2 chain participant differs from owned order"
+            );
+            owned.push((id, leg, order.client_order_id()));
+        }
+        // Validate every owned participant before recording any observation of this log.
+        let mut canonical = Vec::new();
+        for (id, leg, client_id) in owned {
+            if let Some(pair) = self.record(
+                id,
+                key,
+                ObservedFill {
+                    shares: leg.shares,
+                    v2: Some(*leg),
+                    removed: matched.removed,
+                },
+                client_id,
+                finalized,
+            )? {
+                canonical.push(pair);
+            }
+        }
+        Ok(canonical)
+    }
+
+    fn record(
+        &self,
+        id: VenueOrderId,
+        key: Key,
+        fill: ObservedFill,
+        client_id: nautilus_model::identifiers::ClientOrderId,
+        finalized: bool,
+    ) -> anyhow::Result<Option<(VenueOrderId, Key)>> {
         // Retirement removes both the owner and its evidence under these locks.
         let owners = self.owner.orders.lock().expect("order snapshots poisoned");
         if !owners
             .get(&id)
-            .is_some_and(|live| live.client_order_id() == order.client_order_id())
+            .is_some_and(|live| live.client_order_id() == client_id)
         {
             return Ok(None);
         }
         let mut facts = self.owner.evidence.lock().expect("fill evidence poisoned");
+        if fill.v2.is_some() {
+            facts.register_v2_order(id);
+        }
         let logs = facts.chain_logs.entry(id).or_default();
         let changed = match logs.entry(key) {
             std::collections::hash_map::Entry::Occupied(mut entry) => {
                 let observed = entry.get_mut();
-                ensure!(observed.shares == shares, "chain log changed");
+                ensure!(
+                    observed.shares == fill.shares && observed.v2 == fill.v2,
+                    "chain log changed"
+                );
                 // Only a finalized rescan can reinstate a removed log.
-                let removed = row.removed || observed.removed && !finalized;
+                let removed = fill.removed || observed.removed && !finalized;
                 let changed = removed != observed.removed;
                 observed.removed = removed;
                 changed
             }
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(ObservedFill {
-                    shares,
-                    removed: row.removed,
-                });
+                entry.insert(fill);
                 true
             }
         };
+        if fill.v2.is_some() && changed {
+            facts.v2_chain_arrived(id, key, fill.removed, finalized);
+        }
         drop(facts);
         drop(owners);
         if changed {
@@ -230,9 +360,9 @@ impl Feed<'_> {
                 .recovery
                 .lock()
                 .expect("settlement recovery poisoned")
-                .request_gap(order.client_order_id());
+                .request_gap(client_id);
         }
-        Ok((!row.removed).then_some((id, key)))
+        Ok((!fill.removed).then_some((id, key)))
     }
 
     async fn next(&mut self) -> anyhow::Result<Option<Value>> {
@@ -245,18 +375,25 @@ impl Feed<'_> {
                             && v["params"]["subscription"].as_str() == self.subscription.as_deref(),
                         "unexpected BSC subscription"
                     );
-                    if let Some((id, key)) = self.ingest(v["params"]["result"].take(), false)?
-                        && self.owner.publisher.is_some()
-                        && self.receipts.len() < 128
-                        && !self
-                            .receipts
-                            .values()
-                            .any(|(owner, pending, _)| *owner == id && *pending == key)
-                    {
-                        self.request_id += 1;
-                        self.receipts
-                            .insert(self.request_id, (id, key, tokio::time::Instant::now()));
-                        self.ws.send(Message::Text(json!({"jsonrpc":"2.0","id":self.request_id,"method":"eth_getTransactionReceipt","params":[key.tx]}).to_string().into())).await?;
+                    let row = v["params"]["result"].take();
+                    let legacy = row
+                        .pointer("/topics/0")
+                        .and_then(Value::as_str)
+                        .is_some_and(|topic| topic.parse::<B256>().ok() == Some(self.topic));
+                    for (id, key) in self.ingest(row, false)? {
+                        if legacy
+                            && self.owner.publisher.is_some()
+                            && self.receipts.len() < 128
+                            && !self
+                                .receipts
+                                .values()
+                                .any(|(owner, pending, _)| *owner == id && *pending == key)
+                        {
+                            self.request_id += 1;
+                            self.receipts
+                                .insert(self.request_id, (id, key, tokio::time::Instant::now()));
+                            self.ws.send(Message::Text(json!({"jsonrpc":"2.0","id":self.request_id,"method":"eth_getTransactionReceipt","params":[key.tx]}).to_string().into())).await?;
+                        }
                     }
                     Ok(None)
                 } else if let Some((id, key, _)) =
@@ -349,14 +486,37 @@ impl Feed<'_> {
                 .copied()
                 .collect::<Vec<_>>();
             let queried: HashSet<_> = hashes.iter().copied().collect();
+            // Legacy events index the hash; V2 events require local participant filtering.
+            // Snapshot protocol registrations before the request so no newly registered owner
+            // is incorrectly retired by this canonical scan.
+            let v2_owners = {
+                let facts = self.owner.evidence.lock().expect("fill evidence poisoned");
+                hashes
+                    .iter()
+                    .copied()
+                    .filter(|id| facts.v2_orders.contains(id))
+                    .collect::<HashSet<_>>()
+            };
+            let legacy_owners = hashes
+                .into_iter()
+                .filter(|id| !v2_owners.contains(id))
+                .collect::<Vec<_>>();
             let mut canonical = HashSet::new();
-            for owners in hashes.chunks(64) {
+            for owners in legacy_owners.chunks(64) {
                 let filter = json!({"address":self.addresses,"topics":[self.topic,owners],"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{to:x}")});
                 let rows = self.rpc("eth_getLogs", json!([filter])).await?;
                 for row in rows.as_array().context("invalid BSC log history")? {
-                    if let Some(pair) = self.ingest(row.clone(), finalized)? {
-                        canonical.insert(pair);
-                    }
+                    canonical.extend(self.ingest(row.clone(), finalized)?);
+                }
+            }
+            if !v2_owners.is_empty() {
+                let filter = json!({"address":self.v2_address,"topics":[crate::blockchain::v2::MATCH_TOPIC],"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{to:x}")});
+                let rows = self.rpc("eth_getLogs", json!([filter])).await?;
+                for row in rows
+                    .as_array()
+                    .context("invalid Predict V2 BSC log history")?
+                {
+                    canonical.extend(self.ingest(row.clone(), finalized)?);
                 }
             }
             *cursor = to.checked_add(1).context("invalid block height")?;
@@ -371,8 +531,11 @@ impl Feed<'_> {
                     return true;
                 }
                 let n = logs.len();
-                logs.retain(|key, _| {
-                    key.height < from || key.height > to || canonical.contains(&(*id, *key))
+                logs.retain(|key, observation| {
+                    key.height < from
+                        || key.height > to
+                        || canonical.contains(&(*id, *key))
+                        || (observation.v2.is_some() && !v2_owners.contains(id))
                 });
                 if n != logs.len() {
                     changed.push(*id)
@@ -416,6 +579,7 @@ impl Observer {
                 "OrderFilled(bytes32,address,address,uint256,uint256,uint256,uint256,uint256)",
             ),
             addresses: PredictExchangeType::ALL.map(|e| e.contract(self.environment)),
+            v2_address: crate::signing::v2::exchange_contract(self.environment),
         };
         ensure!(
             number(
@@ -447,10 +611,11 @@ impl Observer {
         let ack = feed
             .rpc(
                 "eth_subscribe",
-                json!(["logs",{"address":feed.addresses,"topics":[feed.topic]}]),
+                json!(["logs",{"address":feed.addresses.into_iter().chain([feed.v2_address]).collect::<Vec<_>>(),"topics":[[feed.topic,crate::blockchain::v2::MATCH_TOPIC]]}]),
             )
             .await?;
         feed.subscription = Some(ack.as_str().context("invalid subscription")?.to_owned());
+        log::info!("Predict BSC WSS subscribed to exchange fills");
         // Catch up to latest immediately. Only finalized ranges advance the saved checkpoint.
         let latest = number(
             feed.rpc("eth_blockNumber", json!([]))

@@ -114,3 +114,38 @@ fn rate(bps: u32) -> anyhow::Result<Decimal> {
     anyhow::ensure!(bps <= 10_000, "Predict fee basis points exceed 10,000");
     Ok(Decimal::from(bps) / Decimal::from(10_000))
 }
+
+/// Estimate the Predict protocol fee using the market's effective rate and exponent.
+/// The exact USDT fee reported on settlement takes precedence over this estimate.
+pub fn predict_v2_commission(
+    quantity: Quantity,
+    price: Price,
+    effective_rate_bps: u32,
+    exponent: u8,
+) -> anyhow::Result<Money> {
+    anyhow::ensure!(
+        (1..=10).contains(&exponent),
+        "invalid Predict V2 fee exponent"
+    );
+    let price = price.as_decimal();
+    anyhow::ensure!(
+        (Decimal::ZERO..=Decimal::ONE).contains(&price),
+        "invalid Predict V2 fee price"
+    );
+    let base = price
+        .checked_mul(Decimal::ONE - price)
+        .ok_or_else(|| anyhow::anyhow!("Predict V2 fee curve overflow"))?;
+    let curve = (0..exponent)
+        .try_fold(Decimal::ONE, |value, _| value.checked_mul(base))
+        .ok_or_else(|| anyhow::anyhow!("Predict V2 fee curve overflow"))?;
+    let amount = quantity
+        .as_decimal()
+        .checked_mul(rate(effective_rate_bps)?)
+        .and_then(|value| value.checked_mul(curve))
+        .ok_or_else(|| anyhow::anyhow!("Predict V2 commission overflow"))?;
+    let currency = nautilus_model::types::Currency::USDT();
+    Ok(Money::from_decimal(
+        amount.round_dp(u32::from(currency.precision)),
+        currency,
+    )?)
+}

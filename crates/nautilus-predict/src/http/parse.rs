@@ -50,11 +50,16 @@ pub fn parse_position_status_report(
         .map_err(|_| Error::Report("unsupported outcome index set"))?;
     let token = U256::from_str_radix(instrument.raw_symbol().as_str(), 10)
         .map_err(|_| Error::Report("instrument raw symbol is not a decimal token ID"))?;
+    let is_v2 = position.outcome.position_id == Some(token);
     if expected_id != instrument.id()
-        || token != position.outcome.on_chain_id
+        || (!is_v2 && token != position.outcome.on_chain_id)
         || !position.market.outcomes.iter().any(|outcome| {
             outcome.index_set == position.outcome.index_set
-                && outcome.on_chain_id == position.outcome.on_chain_id
+                && if is_v2 {
+                    outcome.position_id == Some(token)
+                } else {
+                    outcome.on_chain_id == token
+                }
         })
     {
         return Err(Error::Report(

@@ -139,6 +139,28 @@ impl PredictOrderSigner {
         self.hasher.order_hash(order, exchange)
     }
 
+    /// Signs an explicit Predict protocol order with the same wallet binding as authentication.
+    pub fn sign_v2_order(
+        &self,
+        order: &crate::http::v2::PredictV2Order,
+    ) -> Result<crate::http::v2::PredictV2SignedOrder> {
+        order.validate()?;
+        if order.maker != self.wallet.account_address() {
+            return Err(Error::BadRequest(
+                "Predict V2 order maker must match the wallet identity",
+            ));
+        }
+        let environment = self.wallet.environment();
+        let hash = super::v2::order_hash(order, environment);
+        let signature = self.wallet.sign_order_hash(hash)?;
+        Ok(crate::http::v2::PredictV2SignedOrder::new(
+            *order,
+            hash,
+            signature,
+            environment,
+        ))
+    }
+
     /// Validates wallet binding and signs an order for the selected exchange.
     ///
     /// # Errors

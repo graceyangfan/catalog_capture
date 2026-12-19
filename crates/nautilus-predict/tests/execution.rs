@@ -2163,6 +2163,8 @@ async fn reported_reconnect_drains_old_account_reports_before_new_registration()
 
 #[path = "execution/early_cancel.rs"]
 mod early_cancel;
+#[path = "execution/legacy_readonly.rs"]
+mod legacy_readonly;
 
 #[path = "execution/native_tester.rs"]
 mod native_tester;
@@ -2420,3 +2422,243 @@ async fn wallet_processed(venue: &Server) {
 
 #[path = "execution/feedback_delivery.rs"]
 mod feedback_delivery;
+
+async fn mainnet_session() -> (
+    String,
+    nautilus_predict::signing::PredictAuthSigner,
+    PredictExecutionClientConfig,
+) {
+    use nautilus_predict::signing::PredictAuthSigner;
+    let (key, signer) = if let Some(path) = std::env::var_os("PREDICT_EOA_CONFIG") {
+        use std::{fs, path::PathBuf};
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Config {
+            network: Network,
+            wallet: Wallet,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Network {
+            environment: String,
+            api_key_file: String,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wallet {
+            mode: String,
+            address: String,
+            private_key: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Credentials {
+            api_key: String,
+        }
+        let path = PathBuf::from(path);
+        assert!(
+            path.is_absolute() && !path.is_symlink() && path.is_file(),
+            "invalid EOA config path"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o077 == 0,
+                "EOA file must be private"
+            );
+        }
+        let config: Config =
+            toml::from_str(&fs::read_to_string(&path).expect("EOA file unavailable"))
+                .unwrap_or_else(|_| panic!("invalid EOA configuration"));
+        assert!(
+            config.network.environment == "mainnet"
+                && config.wallet.mode == "eoa"
+                && config.network.api_key_file == "predictfun.toml",
+            "invalid EOA configuration"
+        );
+        let creds: Credentials = toml::from_str(
+            &fs::read_to_string(path.with_file_name(config.network.api_key_file))
+                .expect("API key file unavailable"),
+        )
+        .unwrap_or_else(|_| panic!("invalid API key file"));
+        let signer = PredictAuthSigner::new_eoa(
+            config.wallet.private_key.into(),
+            PredictEnvironment::BnbMainnet,
+            config.wallet.address.parse().expect("invalid EOA address"),
+        )
+        .expect("EOA signer validation failed");
+        (creds.api_key, signer)
+    } else {
+        let key = std::env::var("PREDICT_API_KEY").expect("PREDICT_API_KEY missing");
+        let private = std::env::var("PREDICT_WALLET_PRIVATE_KEY")
+            .or_else(|_| std::env::var("PREDICT_PRIVATE_KEY"))
+            .expect("Predict wallet signing environment missing");
+        let proxy = std::env::var("PREDICT_ACCOUNT_ADDRESS").ok();
+        let signer = PredictAuthSigner::new(
+            private.into(),
+            PredictEnvironment::BnbMainnet,
+            proxy.as_deref(),
+        );
+        assert!(signer.is_ok(), "invalid Predict wallet environment");
+        let signer = signer.unwrap();
+        (key, signer)
+    };
+    let session = PredictPrivateHttpClient::new(PredictPrivateClientConfig {
+        environment: PredictEnvironment::BnbMainnet,
+        api_key: Some(key.clone().into()),
+        ..Default::default()
+    })
+    .expect("mainnet HTTP config")
+    .authenticate(&signer)
+    .await;
+    assert!(session.is_ok(), "Predict mainnet authentication failed");
+    let mut cfg = PredictExecutionClientConfig::new(
+        account_id(),
+        session.unwrap(),
+        PredictWalletWebSocketConfig {
+            api_key: Some(key.clone().into()),
+            environment: PredictEnvironment::BnbMainnet,
+            transport_backend: TransportBackend::Tungstenite,
+            ..Default::default()
+        },
+    );
+
+    cfg.chain = Some(PredictChainClientConfig::new(
+        PredictEnvironment::BnbMainnet,
+        "https://bsc-rpc.publicnode.com".into(),
+    ));
+    cfg.request_timeout_secs = 60;
+    (key, signer, cfg)
+}
+
+/// Opt-in actual mainnet read-only account recovery. All wallet data remains in memory.
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires operator-provided Predict mainnet environment variables"]
+async fn mainnet_v2_account_recovery_readonly() {
+    use nautilus_predict::{
+        execution::reconciliation_market_ids, http::PredictHttpClient,
+        providers::PredictInstrumentProvider,
+    };
+    let (key, signer, mut cfg) = mainnet_session().await;
+    cfg.mainnet_v2_read_only_reconciliation = true;
+    let chain =
+        nautilus_predict::blockchain::PredictChainClient::new(cfg.chain.clone().unwrap()).unwrap();
+    let (balance, allowance) = chain
+        .request_v2_buy_collateral(signer.account_address())
+        .await
+        .expect("mainnet V2 collateral lookup failed");
+    let unit = alloy::primitives::U256::from(1_000_000_000_000_000_000u64);
+    println!(
+        "V2 collateral check: balance_ge_one={}, allowance_ge_one={}",
+        balance >= unit,
+        allowance >= unit
+    );
+    if let Ok(ids) = std::env::var("PREDICT_V2_PREFLIGHT_MARKETS") {
+        use nautilus_predict::http::v2::{PredictV2FeeQuery, PredictV2Side, PredictV2TimeInForce};
+        for id in ids.split(',').take(3) {
+            let id = id.parse().expect("numeric market");
+            let market = cfg
+                .session
+                .request_v2_market(id)
+                .await
+                .expect("V2 market lookup failed");
+            if market.trading_status != "OPEN" {
+                continue;
+            }
+            let query = PredictV2FeeQuery {
+                position_id: market.outcomes[0].position_id,
+                side: PredictV2Side::Bid,
+                price: unit / alloy::primitives::U256::from(100),
+                shares: unit * alloy::primitives::U256::from(100),
+                time_in_force: PredictV2TimeInForce::Gtd,
+                is_post_only: Some(true),
+            };
+            let fee = cfg
+                .session
+                .request_v2_fee_estimate(&query)
+                .await
+                .expect("V2 fee estimate failed");
+            let book = cfg
+                .session
+                .request_execution_orderbook(id)
+                .await
+                .expect("V2 book lookup failed");
+            let bid = book.bids.iter().map(|x| x.0).max();
+            let ask = book.asks.iter().map(|x| x.0).min();
+            println!(
+                "V2 candidate: two_sides={}, fee_free={}, reserve_within_one={}, bid_far_above_limit={}",
+                bid.is_some() && ask.is_some(),
+                fee.max_fee.is_zero(),
+                fee.required_collateral <= unit,
+                bid.is_some_and(|p| p >= Decimal::new(2, 1))
+            );
+        }
+    }
+    assert!(cfg.submission_signer.is_none() && !cfg.orderbook_removal_enabled);
+    let ids = reconciliation_market_ids(&cfg).await;
+    assert!(ids.is_ok(), "mainnet market scope collection failed");
+    let ids = ids.unwrap();
+    let cache = Rc::new(RefCell::new(Cache::default()));
+    msgbus::set_message_bus(Rc::new(RefCell::new(MessageBus::new(
+        trader_id(),
+        UUID4::new(),
+        None,
+        None,
+    ))));
+    let mut provider = PredictInstrumentProvider::new(
+        PredictHttpClient::new(&key, None, 15).expect("public HTTP config"),
+    );
+    let now = nautilus_core::time::get_atomic_clock_realtime().get_time_ns();
+    for id in &ids {
+        let definition = provider.load_market_with_definitions(*id, now).await;
+        assert!(definition.is_ok(), "mainnet instrument definition failed");
+        for instrument in definition.unwrap().1 {
+            cache
+                .borrow_mut()
+                .add_instrument(instrument)
+                .expect("instrument cache");
+        }
+    }
+    let _portfolio = portfolio(&cache);
+    let core = ExecutionClientCore::new(
+        trader_id(),
+        ClientId::new("PREDICT"),
+        *PREDICT_VENUE,
+        OmsType::Netting,
+        account_id(),
+        AccountType::Cash,
+        None,
+        cache,
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    replace_exec_event_sender(tx);
+    let mut client = PredictExecutionClient::new(core, cfg)
+        .expect("readonly client config")
+        .with_reconciliation_clock(Rc::new(RefCell::new(VirtualClock::new())));
+    client.start().expect("readonly client start");
+    {
+        let connection = client.connect();
+        tokio::pin!(connection);
+        loop {
+            tokio::select! {
+                result=&mut connection => {assert!(result.is_ok(),"mainnet readonly connect failed");break;}
+                event=rx.recv() => {if let Some(ExecutionEvent::Account(state))=event {msgbus::send_account_state(MessagingSwitchboard::portfolio_update_account(),&state);}}
+            }
+        }
+    }
+    assert!(!client.is_submission_ready());
+    let mass = client.generate_mass_status(None).await;
+    assert!(mass.is_ok(), "mainnet mass recovery failed");
+    let mass = mass.unwrap().expect("mainnet mass report absent");
+    println!(
+        "Mainnet read-only recovery verified: markets={}, orders={}, fill groups={}, position groups={}",
+        ids.len(),
+        mass.order_reports().len(),
+        mass.fill_reports().len(),
+        mass.position_reports().len()
+    );
+    assert!(
+        client.disconnect().await.is_ok(),
+        "readonly disconnect failed"
+    );
+}

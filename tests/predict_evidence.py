@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Index and verify immutable Predict captures; no network, credentials or trading.
 
-LGPL-3.0-or-later. Run after a collector has stopped. Refresh adds new captures
-but refuses to replace an existing primary capture whose bytes changed.
+LGPL-3.0-or-later. Refresh preserves primary captures and accepts only new
+synthetic private API fixtures.
 """
 import argparse
 import hashlib
@@ -49,7 +49,11 @@ def inventory(crate=CRATE):
                 if isinstance(data, dict):
                     source = str(data.get("source", ""))
             relative = path.relative_to(crate).as_posix()
-            entries.append({"path": relative, "tier": tier(relative, source),
+            derived = b'"fixtureIdentity"' in raw
+            if path.name.endswith(".responses.jsonl"):
+                bundle = path.with_name(path.name.removesuffix(".responses.jsonl") + ".json")
+                derived = bundle.is_file() and b'"fixtureIdentity"' in bundle.read_bytes()
+            entries.append({"path": relative, "tier": "derived" if derived else tier(relative, source),
                 "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
     return {"version": 1, "policy": "Primary captures are immutable. Derived/synthetic outputs do not establish venue behavior.",
         "entries": sorted(entries, key=lambda e: e["path"])}
@@ -67,6 +71,19 @@ def verify(manifest, crate=CRATE, primary_only=False):
             failures.append(entry["path"])
     if failures:
         raise ValueError("Evidence missing or changed: " + ", ".join(failures))
+
+
+def refresh(manifest, crate=CRATE):
+    """Keep new operational recordings out of the versioned fixture index."""
+    verify(manifest, crate, primary_only=True)
+    known = {entry["path"] for entry in manifest["entries"]}
+    report = inventory(crate)
+    for entry in report["entries"]:
+        path = entry["path"]
+        if path.startswith("tests/fixtures/private_api/") and path not in known:
+            if entry["tier"] != "synthetic" or "synthetic" not in path.lower() or "/live_" in path:
+                raise ValueError("New private API fixtures must be independently synthetic")
+    return report
 
 
 def review_resting_run(directory):
@@ -128,16 +145,14 @@ def review_resting_run(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--refresh", action="store_true", help="index new completed captures; protect prior primary bytes")
+    mode.add_argument("--refresh", action="store_true", help="index fixtures while preserving primary captures")
     mode.add_argument("--run", type=Path, help="review an existing resting-order directory offline; print JSON without changing recordings")
     args = parser.parse_args()
     if args.run is not None:
         print(json.dumps(review_resting_run(args.run), indent=2))
         return
     if args.refresh:
-        if MANIFEST.exists():
-            verify(json.loads(MANIFEST.read_text()), primary_only=True)
-        report = inventory()
+        report = refresh(json.loads(MANIFEST.read_text()))
         MANIFEST.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     else:
         report = json.loads(MANIFEST.read_text())

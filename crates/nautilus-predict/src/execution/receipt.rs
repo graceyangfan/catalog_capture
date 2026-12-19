@@ -240,14 +240,18 @@ impl Receipt {
         let def = defs
             .get(&original.instrument_id())
             .context("missing instrument")?;
-        let exchange = def
+        let market = def
             .market
             .lock()
             .expect("market metadata poisoned")
             .as_ref()
             .context("missing market")?
             .market
-            .exchange();
+            .clone();
+        let crate::http::market_models::ExecutionMarket::Legacy(market) = market.as_ref() else {
+            anyhow::bail!("legacy receipt does not apply to Predict V2");
+        };
+        let exchange = market.exchange();
         let hash = id.as_str().parse()?;
         let (side, gross, cash, fee) = self.verify(
             key,

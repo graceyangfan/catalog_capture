@@ -159,6 +159,7 @@ fn terminal_race_waits_for_index_then_preserves_the_verified_fill() {
             index: 0,
         },
         ObservedFill {
+            v2: None,
             shares: amount.parse::<U256>().unwrap(),
             removed: false,
         },

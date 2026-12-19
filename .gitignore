@@ -14,7 +14,7 @@ config.*.json
 ._*
 *.swp
 *.swo
-# Incomplete probe/recorder output is local; only completed, indexed captures belong in Git.
+# Keep probe and recorder output local, including completed runs.
 *.tmp
 *.pending
 /.predict-*/
@@ -40,3 +40,16 @@ env/
 *.keystore
 *.credentials.toml
 secrets/
+
+# Local execution credentials, account exports and operational archives.
+*.wallet.toml
+predict-eoa.toml
+predictfun.toml
+*.tgz
+*.tar.gz
+*.jsonl.local
+*.local.json
+*.local.toml
+/crates/nautilus-predict/tests/fixtures/private_api/*
+!/crates/nautilus-predict/tests/fixtures/private_api/README.md
+!/crates/nautilus-predict/tests/fixtures/private_api/synthetic_*.json

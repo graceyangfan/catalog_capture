@@ -64,8 +64,10 @@ impl PredictWebSocketConnection {
             "x-api-key".to_string(),
             config.api_key.expose_secret().to_string(),
         ));
+        let url = config.ws_url();
+        let backend = super::transport_backend(&url, config.transport_backend);
         let ws_config = WebSocketConfig {
-            url: config.ws_url(),
+            url,
             headers,
             heartbeat_interval_secs: None,
             heartbeat_payload: None,
@@ -78,7 +80,7 @@ impl PredictWebSocketConnection {
             heartbeat_timeout_secs: Some(45),
             idle_timeout_ms: None,
             writer_capacity: Some(COMMAND_QUEUE_CAPACITY),
-            backend: config.transport_backend,
+            backend,
             proxy_url: None,
             max_message_size_bytes: Some(MAX_MESSAGE_SIZE_BYTES),
             max_frame_size_bytes: Some(MAX_MESSAGE_SIZE_BYTES),

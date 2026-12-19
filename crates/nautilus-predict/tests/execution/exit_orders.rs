@@ -228,6 +228,9 @@ pub(super) fn wire_event(body: &Value, kind: &str, outcome: u8, filled: Decimal)
     let qty = Decimal::from_str_exact(qty_wei.as_str().unwrap()).unwrap()
         / Decimal::from(1_000_000_000_000_000_000u64);
     let mut row = event(kind, outcome);
+    if let Some(maker) = data["order"].get("maker") {
+        row["walletAddress"] = maker.clone();
+    }
     row["orderHash"] = data["order"]["hash"].clone();
     row["orderId"] = json!("12345");
     row["timestamp"] = json!(
@@ -426,7 +429,7 @@ pub(super) async fn run_exit_case(
         )
         .into_future(),
     );
-    let mut live = node::build_node_with_engine(
+    let mut live = node::build_node_with_engine_and_stop_delay(
         trader_id(),
         PredictDataClientConfig {
             api_key: KEY.into(),
@@ -447,6 +450,7 @@ pub(super) async fn run_exit_case(
             position_check_threshold_ms: 0,
             ..Default::default()
         },
+        1,
     )
     .unwrap();
     let cache = live.kernel().cache.clone();
@@ -616,6 +620,13 @@ pub(super) async fn run_exit_case(
             .lock()
             .unwrap()
             .push_back(json!({"success":true,"data":rest.clone()}));
+        if cancel_reject {
+            // A rejected removal leaves the original order queryable as OPEN.
+            private.state.orders_by_hash.lock().unwrap().insert(
+                maker["data"]["order"]["hash"].as_str().unwrap().to_string(),
+                json!({"success": true, "data": rest.clone()}),
+            );
+        }
         private.state.open_orders.lock().unwrap().push(rest);
         let accepted = wire_event(&maker, "orderAccepted", 1, Decimal::ZERO);
         send_wallet(&private, &mut wallet, accepted, saved.as_ref());

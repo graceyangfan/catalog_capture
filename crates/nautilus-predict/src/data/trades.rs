@@ -265,6 +265,70 @@ mod tests {
 
     use super::*;
 
+    /// Optional read-only protocol check. Input is streamed in memory; no fixture is written.
+    #[test]
+    #[ignore = "requires public websocket frames streamed on stdin"]
+    fn decode_public_frames_from_stdin() {
+        use std::io::BufRead;
+        let mut books = 0;
+        let mut trades = 0;
+        for line in std::io::stdin().lock().lines() {
+            let line = line.expect("frame input");
+            let (precision, frame) = line.split_once('\t').expect("precision and frame");
+            let crate::websocket::parse::PredictWebSocketMessage::Market { topic, data } =
+                crate::websocket::parse::parse_message(frame).expect("frame envelope")
+            else {
+                panic!("expected market frame")
+            };
+            let (_, market) = topic.split_once('/').expect("market topic");
+            let market_id = market.parse::<u64>().expect("market ID");
+            let raw = data.expect("market data");
+            let context = PredictMarketContext {
+                market_id,
+                yes_instrument_id: crate::instrument_id_from_outcome(market_id, 1).unwrap(),
+                no_instrument_id: crate::instrument_id_from_outcome(market_id, 2).unwrap(),
+                price_precision: precision.parse().expect("price precision"),
+                size_precision: FIXED_PRECISION,
+            };
+            if topic.starts_with("predictOrderbook/") {
+                let wire = serde_json::from_str(raw.get()).expect("book shape");
+                let snapshot =
+                    crate::PredictOrderbookSnapshot::from_wire(&context, wire, 42.into())
+                        .expect("book conversion");
+                for id in [context.yes_instrument_id, context.no_instrument_id] {
+                    super::super::depth::depth_from_snapshot(&snapshot, &context, id, None)
+                        .expect("depth conversion");
+                    super::super::quotes::quote_from_snapshot(&snapshot, &context, id)
+                        .expect("quote conversion");
+                }
+                books += 1;
+            } else {
+                let wire: TradeWire = serde_json::from_str(raw.get()).expect("trade shape");
+                let ts_event =
+                    UnixNanos::from(wire.ts_ms.checked_mul(1_000_000).expect("trade timestamp"));
+                for execution in wire.executions().expect("trade allocation") {
+                    for id in [context.yes_instrument_id, context.no_instrument_id] {
+                        project_trade(
+                            &execution,
+                            &context,
+                            id,
+                            TradeId::from("synthetic"),
+                            ts_event,
+                            ts_event,
+                        )
+                        .expect("trade conversion");
+                    }
+                }
+                trades += 1;
+            }
+        }
+        assert!(
+            books > 0 && trades > 0,
+            "both public message families required"
+        );
+        println!("Public frame conversions: {books} books, {trades} trade messages");
+    }
+
     fn context() -> PredictMarketContext {
         PredictMarketContext {
             market_id: 42,

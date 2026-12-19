@@ -647,6 +647,7 @@ impl PredictExecutionClient {
                 evidence: self.fill_evidence.clone(),
                 recovery: self.settlement_recovery.clone(),
                 environment: self.config.session.environment(),
+                wallet: self.config.session.account_address(),
                 instruments: self.metadata.instruments.clone(),
             };
             self.tasks.spawn_named(

@@ -3146,3 +3146,263 @@ async fn initial_nonce_block_change_preserves_connection_and_recovers_without_st
     );
     client.disconnect().await.unwrap();
 }
+
+pub(super) fn v2_loopback_config(server: &Server) -> PredictExecutionClientConfig {
+    *server.state.position_snapshot.lock().unwrap() = Some(vec![]);
+    server
+        .state
+        .v2_testnet
+        .store(true, std::sync::atomic::Ordering::Release);
+    *server.state.market_snapshot.lock().unwrap() = Some(
+        json!({"success":true,"data":{"id":42,"categorySlug":"synthetic-v2","tradingStatus":"OPEN","decimalPrecision":3,"feeRateBps":200,"makerFeeBps":100,"feeExponent":1,"outcomes":[{"indexSet":1,"positionId":"11"},{"indexSet":2,"positionId":"22"}]}}),
+    );
+    let mut cfg = config(server);
+    cfg.session = PredictPrivateHttpClient::new(PredictPrivateClientConfig {
+        environment: PredictEnvironment::BnbTestnet,
+        api_key: Some(KEY.into()),
+        base_url_http: Some(server.http.clone()),
+        ..Default::default()
+    })
+    .unwrap()
+    .authenticated(
+        PredictAuthToken::new(JWT.into()).unwrap(),
+        WALLET.parse().unwrap(),
+    )
+    .unwrap();
+    cfg.websocket.environment = PredictEnvironment::BnbTestnet;
+    cfg.account_state_mode = PredictAccountStateMode::Reported;
+    cfg.chain = Some(PredictChainClientConfig::new(
+        PredictEnvironment::BnbTestnet,
+        format!("{}/rpc", server.http).into(),
+    ));
+    cfg.orderbook_removal_enabled = true;
+    cfg.submission_signer = Some(Arc::new(
+        PredictAuthSigner::new(
+            PUBLIC_KEY.into(),
+            PredictEnvironment::BnbTestnet,
+            Some(WALLET),
+        )
+        .unwrap(),
+    ));
+    cfg
+}
+
+#[tokio::test]
+async fn native_v2_post_only_remove_then_authoritative_cancel() {
+    let server = server(vec![]).await;
+    let cfg = v2_loopback_config(&server);
+    let now = chrono::Utc::now().timestamp_nanos_opt().unwrap() as u64;
+    let (mut client, mut rx, cache, _) = setup_with_config(&server, now, cfg.clone()).unwrap();
+    let _portfolio = portfolio(&cache);
+    cache
+        .borrow_mut()
+        .add_instrument(InstrumentAny::BinaryOption(instrument(1)))
+        .unwrap();
+    let order = initialized(1);
+    cache
+        .borrow_mut()
+        .add_order(order.clone(), None, None, false)
+        .unwrap();
+    connect_reported(&mut client, &mut rx).await;
+    client.submit_order(submit(&order)).unwrap();
+    let mut engine = engine(&cache);
+    apply(&mut engine, &next(&mut rx).await);
+    exit_orders::barrier("V2 create reached loopback", || {
+        !server.state.creations.lock().unwrap().is_empty()
+    })
+    .await;
+    assert_eq!(
+        server.state.creations.lock().unwrap()[0]["order"]["positionId"],
+        "11"
+    );
+    let report = client
+        .generate_order_status_report(&order_report_cmd(&order))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.order_status, OrderStatus::Accepted);
+    engine.reconcile_execution_report(&ExecutionReport::Order(Box::new(report)));
+    let accepted = cache
+        .borrow()
+        .order_owned(&order.client_order_id())
+        .unwrap();
+    client
+        .cancel_order(super::cancellations::cancel(&accepted))
+        .unwrap();
+    exit_orders::barrier("V2 remove reached loopback", || {
+        !server.state.removals.lock().unwrap().is_empty()
+    })
+    .await;
+    assert!(
+        server.state.removals.lock().unwrap()[0]
+            .get("hashes")
+            .is_some()
+    );
+    let report = client
+        .generate_order_status_report(&order_report_cmd(&accepted))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.order_status, OrderStatus::Accepted);
+    let open_snapshot = server.state.v2_order.lock().unwrap().clone();
+    {
+        let mut row = server.state.v2_order.lock().unwrap();
+        let row = row.as_mut().unwrap();
+        row["status"] = json!("CANCELLED");
+        row["amountRemaining"] = json!("0");
+    }
+    let report = client
+        .generate_order_status_report(&order_report_cmd(&accepted))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.order_status, OrderStatus::Canceled);
+    client.disconnect().await.unwrap();
+    drop(client);
+    // Rewind the synthetic venue to the original resting order and use an empty OMS.
+    *server.state.v2_order.lock().unwrap() = open_snapshot;
+    let (mut restarted, mut rx, cache, _) = setup_with_config(&server, now, cfg.clone()).unwrap();
+    let _portfolio = portfolio(&cache);
+    cache
+        .borrow_mut()
+        .add_instrument(InstrumentAny::BinaryOption(instrument(1)))
+        .unwrap();
+    let account = connect_reported(&mut restarted, &mut rx).await;
+    assert!(account.balances[0].locked.as_decimal() >= Decimal::from(62));
+    let mass = restarted.generate_mass_status(None).await.unwrap().unwrap();
+    let recovered = mass.order_reports().values().next().unwrap().clone();
+    assert_eq!(recovered.order_status, OrderStatus::Accepted);
+    assert!(recovered.client_order_id.is_none());
+    assert_eq!(recovered.quantity, Quantity::from(100));
+    restarted.disconnect().await.unwrap();
+    drop(restarted);
+    // The mainnet read-only account uses the same V2 recovery path with writes disabled.
+    server
+        .state
+        .v2_testnet
+        .store(false, std::sync::atomic::Ordering::Release);
+    let mut read_only = config(&server);
+    read_only.account_state_mode = PredictAccountStateMode::Reported;
+    read_only.chain = Some(PredictChainClientConfig::new(
+        PredictEnvironment::BnbMainnet,
+        format!("{}/rpc", server.http).into(),
+    ));
+    read_only.mainnet_v2_read_only_reconciliation = true;
+    let mut invalid = read_only.clone();
+    invalid.orderbook_removal_enabled = true;
+    assert!(setup_with_config(&server, now, invalid).is_err());
+    let (mut mainnet, mut rx, cache, _) = setup_with_config(&server, now, read_only).unwrap();
+    let _portfolio = portfolio(&cache);
+    cache
+        .borrow_mut()
+        .add_instrument(InstrumentAny::BinaryOption(instrument(1)))
+        .unwrap();
+    let account = connect_reported(&mut mainnet, &mut rx).await;
+    assert!(account.balances[0].locked.as_decimal() >= Decimal::from(62));
+    let mass = mainnet.generate_mass_status(None).await.unwrap().unwrap();
+    assert_eq!(mass.order_reports().len(), 1);
+    assert!(!mainnet.is_submission_ready());
+    assert_eq!(server.state.creations.lock().unwrap().len(), 1);
+    assert_eq!(server.state.removals.lock().unwrap().len(), 1);
+    mainnet.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+async fn native_v2_order_types_preserve_side_quantity_and_time_in_force() {
+    use nautilus_model::enums::TimeInForce;
+
+    for side in [OrderSide::Buy, OrderSide::Sell] {
+        for (kind, tif, wire_tif) in [
+            (OrderType::Limit, TimeInForce::Gtd, "GTD"),
+            (OrderType::Market, TimeInForce::Ioc, "IOC"),
+            (OrderType::Market, TimeInForce::Fok, "FOK"),
+        ] {
+            let server = server(vec![]).await;
+            let cfg = v2_loopback_config(&server);
+            let now = chrono::Utc::now().timestamp() as u64;
+            let (mut client, mut rx, cache, _) =
+                setup_with_config(&server, now * 1_000_000_000, cfg).unwrap();
+            let _portfolio = portfolio(&cache);
+            cache
+                .borrow_mut()
+                .add_instrument(InstrumentAny::BinaryOption(instrument(1)))
+                .unwrap();
+            connect_reported(&mut client, &mut rx).await;
+            let mut builder = OrderTestBuilder::new(kind);
+            builder
+                .trader_id(trader_id())
+                .instrument_id(instrument_id(1))
+                .side(side)
+                .quantity(Quantity::from(100))
+                .time_in_force(tif);
+            if kind == OrderType::Limit {
+                builder
+                    .price(Price::from("0.020"))
+                    .expire_time(((now + 600) * 1_000_000_000).into());
+            }
+            let order = builder.build();
+            cache
+                .borrow_mut()
+                .add_order(order.clone(), None, None, false)
+                .unwrap();
+            let command = if kind == OrderType::Limit {
+                submit(&order)
+            } else {
+                super::market_preparation::priced(&order, json!("0.020"), 100)
+            };
+            client.submit_order(command).unwrap();
+            apply(&mut engine(&cache), &next(&mut rx).await);
+            exit_orders::barrier("V2 order transmitted", || {
+                !server.state.creations.lock().unwrap().is_empty()
+            })
+            .await;
+            let posts = server.state.creations.lock().unwrap().clone();
+            assert_eq!(posts.len(), 1);
+            let body = &posts[0];
+            assert_eq!(body["timeInForce"], wire_tif);
+            let signed = &body["order"];
+            let buy = side == OrderSide::Buy;
+            assert_eq!(signed["side"], if buy { 0 } else { 1 });
+            assert_eq!(
+                signed[if buy { "takerAmount" } else { "makerAmount" }],
+                "100000000000000000000"
+            );
+            if kind == OrderType::Limit {
+                assert_eq!(signed["expiration"], now + 600);
+                assert!(body.get("slippageBps").is_none());
+            } else {
+                assert_eq!(body["slippageBps"], 100);
+                assert!(body.get("isPostOnly").is_none());
+                assert_eq!(
+                    signed[if buy { "makerAmount" } else { "takerAmount" }],
+                    if buy {
+                        "2020000000000000000"
+                    } else {
+                        "1980000000000000000"
+                    }
+                );
+            }
+            client.disconnect().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_v2_collateral_distinguishes_zero_allowance_from_insufficient_cash() {
+    use alloy::primitives::U256;
+    let server = server(vec![]).await;
+    let cfg = v2_loopback_config(&server);
+    let chain = nautilus_predict::blockchain::PredictChainClient::new(cfg.chain.unwrap()).unwrap();
+    let owner = cfg.session.account_address();
+    *server.state.admission_allowance.lock().unwrap() = U256::ZERO;
+    let (balance, allowance) = chain.request_v2_buy_collateral(owner).await.unwrap();
+    assert!(balance > U256::ZERO);
+    assert!(allowance.is_zero());
+    server.state.rpc_frame.lock().unwrap().0 = 0;
+    *server.state.admission_allowance.lock().unwrap() = balance;
+    assert_eq!(
+        chain.request_v2_buy_collateral(owner).await.unwrap(),
+        (U256::ZERO, balance)
+    );
+    assert!(server.state.creations.lock().unwrap().is_empty());
+}

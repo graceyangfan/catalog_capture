@@ -19,7 +19,7 @@ The combined profile requires both Predict and Binance SBE credentials.
 
 ## Output and rotation
 
-Each `PredictCryptoUpDown` selector discovers the current market without a fixed ID.
+Each `PredictCryptoUpDown` selector reads the current and upcoming rounds from the official `/v1/series/{slug}/rounds` endpoint. The venue supplies UTC start and end times, including calendar sessions across daylight-saving transitions. Discovery checks the typed feed and selects a live round at the boundary, or the nearest advertised future round for retry.
 It publishes both outcome `BinaryOption` definitions and records the YES view:
 
 ```toml

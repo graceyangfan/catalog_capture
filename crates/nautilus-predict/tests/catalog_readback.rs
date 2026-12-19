@@ -44,7 +44,9 @@ fn live_start_price_matches_api_and_reads_native_snapshots() {
                 .find(|item| item.id().to_string() == id)
                 .unwrap();
             let info = instrument.info().expect("live start_price must persist");
-            assert_eq!(info.len(), 1);
+            if let Some(protocol) = info.get("predict_protocol") {
+                assert!(matches!(protocol.as_str(), Some("LEGACY" | "PREDICT")));
+            }
             assert_eq!(info["start_price"].as_str(), Some(price.as_str()));
             println!("{id}: info.start_price={price}");
         }

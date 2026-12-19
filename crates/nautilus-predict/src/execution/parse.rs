@@ -578,6 +578,7 @@ pub(super) fn parse_wallet_report_with_confirmed_qty(
             queued_acceptance: None,
             normalize: false,
             allow_share_fees: false,
+            is_v2: false,
         },
     )
 }
@@ -592,6 +593,7 @@ pub(super) struct WalletReportEvidence {
     pub queued_acceptance: Option<UnixNanos>,
     pub normalize: bool,
     pub allow_share_fees: bool,
+    pub is_v2: bool,
 }
 
 pub(super) fn parse_wallet_report_with_registration(
@@ -612,6 +614,7 @@ pub(super) fn parse_wallet_report_with_registration(
         queued_acceptance,
         normalize,
         allow_share_fees,
+        is_v2,
     } = evidence;
     anyhow::ensure!(
         event.order.wallet_address == wallet
@@ -646,9 +649,10 @@ pub(super) fn parse_wallet_report_with_registration(
         "Predict wallet strategy differs from native order context"
     );
     anyhow::ensure!(
-        order
-            .price()
-            .is_none_or(|price| price.as_decimal() == details.price),
+        is_v2
+            || order
+                .price()
+                .is_none_or(|price| price.as_decimal() == details.price),
         "Predict wallet limit price differs from native order"
     );
     anyhow::ensure!(
@@ -659,9 +663,19 @@ pub(super) fn parse_wallet_report_with_registration(
         "Predict order quantities or outcome index are inconsistent"
     );
     anyhow::ensure!(
-        details.quantity == order.submitted_quantity().as_decimal(),
+        is_v2 || details.quantity == order.submitted_quantity().as_decimal(),
         "Predict wallet quantity differs from cached order"
     );
+    if is_v2
+        && matches!(
+            event.kind,
+            PredictWalletEventKind::OrderCancelled { .. }
+                | PredictWalletEventKind::OrderExpired
+                | PredictWalletEventKind::OrderNotAccepted { .. }
+        )
+    {
+        return Err(super::recovery::HistoryPending.into());
+    }
     let ts_event = event.order.timestamp_ns()?;
     // An already accepted native order can receive its original ACK after REST fill recovery.
     // Identity and immutable terms above must still match; a historical ACK cannot reopen it.
@@ -719,7 +733,9 @@ pub(super) fn parse_wallet_report_with_registration(
             }
             let (fee_amount, fee_type) = match fee {
                 Some(fee) => (fee.amount_wei, fee.fee_type),
-                None if *is_maker == Some(true) => (U256::ZERO, PredictFeeType::Collateral),
+                None if !is_v2 && *is_maker == Some(true) => {
+                    (U256::ZERO, PredictFeeType::Collateral)
+                }
                 None => anyhow::bail!("Predict fill lacks fee evidence"),
             };
             let liquidity = match is_maker {
@@ -737,14 +753,24 @@ pub(super) fn parse_wallet_report_with_registration(
                     anyhow::anyhow!("Predict commission requires rounding at native precision")
                 })?;
             }
-            let commission = fill_commission(
-                fee_amount,
-                fee_type,
-                fill.executed_size_wei,
-                side,
-                liquidity,
-                allow_share_fees,
-            )?;
+            let commission = if is_v2 {
+                anyhow::ensure!(
+                    fee_type == PredictFeeType::Collateral,
+                    "Predict V2 wallet fee must be in USDT"
+                );
+                let amount = exact_wei(fee_amount)?
+                    .round_dp(u32::from(nautilus_model::types::fixed::FIXED_PRECISION));
+                Money::from_decimal_exact(amount, Currency::USDT())?
+            } else {
+                fill_commission(
+                    fee_amount,
+                    fee_type,
+                    fill.executed_size_wei,
+                    side,
+                    liquidity,
+                    allow_share_fees,
+                )?
+            };
             let qty = crate::common::parse::exact_wei_quantity(fill.executed_size_wei)?;
             anyhow::ensure!(
                 !fill.executed_size_wei.is_zero(),
@@ -754,15 +780,25 @@ pub(super) fn parse_wallet_report_with_registration(
                 exact_wei(fill.executed_price_wei)?,
                 instrument.price_precision(),
             )?;
-            let product = fill
-                .executed_price_wei
-                .checked_mul(fill.executed_size_wei)
-                .ok_or_else(|| anyhow::anyhow!("Predict confirmed fill value overflows U256"))?;
-            let scale = U256::from(1_000_000_000_000_000_000u64);
-            anyhow::ensure!(
-                product / scale == fill.executed_value_wei,
-                "Predict confirmed fill price, size and value are inconsistent"
-            );
+            if is_v2 {
+                crate::blockchain::v2::verify_price(
+                    fill.executed_value_wei,
+                    fill.executed_size_wei,
+                    fill.executed_price_wei,
+                )?;
+            } else {
+                let product = fill
+                    .executed_price_wei
+                    .checked_mul(fill.executed_size_wei)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Predict confirmed fill value overflows U256")
+                    })?;
+                let scale = U256::from(1_000_000_000_000_000_000u64);
+                anyhow::ensure!(
+                    product / scale == fill.executed_value_wei,
+                    "Predict confirmed fill price, size and value are inconsistent"
+                );
+            }
             if let Some(limit) = order.price()
                 && match side {
                     OrderSide::Buy => px > limit,

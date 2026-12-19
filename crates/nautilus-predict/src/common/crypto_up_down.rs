@@ -284,45 +284,6 @@ pub(crate) fn title_year_near(title: &str, anchor_ns: u64) -> Result<i32> {
         .context("invalid crypto up/down title date")
 }
 
-/// Enumerates both DST folds, then selects a window using UTC context and the
-/// configured elapsed duration. Nonexistent spring-forward times remain errors.
-#[cfg(feature = "live")]
-fn title_window_near(
-    title: &str,
-    year: i32,
-    reference_ns: u64,
-    interval_secs: u64,
-) -> Result<CryptoUpDownMarketWindow> {
-    let mut windows = Vec::new();
-    for start_late in [false, true] {
-        for end_late in [false, true] {
-            for same_day in [false, true] {
-                if let Ok(window) =
-                    parse_title_window(title, year, Some((start_late, end_late, same_day)))
-                    && (if title.contains(" Up or Down on ") {
-                        interval_secs == 86_400
-                    } else {
-                        window.duration_secs() == interval_secs
-                    })
-                    && !windows.contains(&window)
-                {
-                    windows.push(window);
-                }
-            }
-        }
-    }
-    windows
-        .into_iter()
-        .min_by_key(|window| {
-            if window.start_ns <= reference_ns && reference_ns < window.end_ns {
-                (0, 0)
-            } else {
-                (1, window.start_ns.abs_diff(reference_ns))
-            }
-        })
-        .context("Predict title has no valid window for the supplied UTC context and interval")
-}
-
 /// Validates metadata and resolves a configured crypto up/down product.
 pub fn resolve_crypto_up_down_market(
     candidate: CryptoUpDownMarketCandidate<'_>,
@@ -347,30 +308,6 @@ pub fn resolve_crypto_up_down_market(
     }
 
     let window = parse_crypto_up_down_title(candidate.title, candidate.title_year)?;
-    validate_selected_window(candidate, selector, window)
-}
-
-#[cfg(feature = "live")]
-pub(crate) fn resolve_crypto_up_down_market_near(
-    candidate: CryptoUpDownMarketCandidate<'_>,
-    selector: &CryptoUpDownMarketSelector,
-    reference_ns: u64,
-) -> Result<CryptoUpDownMarketWindow> {
-    anyhow::ensure!(
-        candidate.variant_type == "CRYPTO_UP_DOWN",
-        "unexpected variant"
-    );
-    anyhow::ensure!(
-        normalize_price_feed_symbol(candidate.price_feed_symbol)
-            == normalize_price_feed_symbol(&selector.price_feed_symbol),
-        "unexpected price feed"
-    );
-    let window = title_window_near(
-        candidate.title,
-        candidate.title_year,
-        reference_ns,
-        selector.interval_secs,
-    )?;
     validate_selected_window(candidate, selector, window)
 }
 

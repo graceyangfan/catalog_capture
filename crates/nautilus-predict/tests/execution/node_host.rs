@@ -282,12 +282,14 @@ struct Public {
     market: Value,
     trace: Arc<Mutex<Vec<Value>>>,
 }
-async fn category(RoutePath(slug): RoutePath<String>, State(s): State<Public>) -> Response {
+async fn rounds(RoutePath(slug): RoutePath<String>, State(s): State<Public>) -> Response {
     s.trace
         .lock()
         .unwrap()
         .push(json!({"kind":"category","slug":slug}));
-    json_response(json!({"success":true,"data":{"markets":[s.market["data"].clone()]}}))
+    json_response(
+        json!({"success":true,"cursor":null,"data":[{"seriesSlug":slug,"protocol":"LEGACY","startsAt":s.market["data"]["testStartsAt"],"endsAt":s.market["data"]["testEndsAt"],"markets":[s.market["data"].clone()]}]}),
+    )
 }
 async fn market(RoutePath(id): RoutePath<u64>, State(s): State<Public>) -> Response {
     assert!([42, 43].contains(&id));
@@ -341,6 +343,8 @@ fn definition(alignment_secs: u64) -> Value {
         .unwrap()
         .with_timezone(&chrono_tz::America::New_York);
     let end = start + chrono::Duration::seconds(300);
+    row["data"]["testStartsAt"] = json!(start.to_rfc3339());
+    row["data"]["testEndsAt"] = json!(end.to_rfc3339());
     row["data"]["id"] = json!(42);
     row["data"]["title"] = json!(format!(
         "Bitcoin Up or Down - {}, {}-{} ET",
@@ -504,7 +508,7 @@ async fn fixture_with_market(writes: bool, removals: usize, def: Value) -> HostF
         )
         .merge(
             Router::new()
-                .route("/v1/categories/{slug}", get(category))
+                .route("/v1/series/{slug}/rounds", get(rounds))
                 .route("/v1/markets/{id}", get(market))
                 .route("/v1/auth/message", get(challenge))
                 .route("/v1/auth", post(authenticate))
@@ -1255,7 +1259,7 @@ async fn cli(record: bool) {
         .with_state(backing.state.clone())
         .merge(
             Router::new()
-                .route("/v1/categories/{slug}", get(category))
+                .route("/v1/series/{slug}/rounds", get(rounds))
                 .route("/v1/markets/{id}", get(market))
                 .route("/v1/auth/message", get(challenge))
                 .route("/v1/auth", post(authenticate))

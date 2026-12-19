@@ -121,6 +121,7 @@ impl PredictWalletWebSocketClient {
                 "missing WebSocket API key",
             ))?;
         headers.push(("x-api-key".into(), key.expose_secret().to_string()));
+        let backend = super::transport_backend(&url, config.transport_backend);
         let ws_config = WebSocketConfig {
             url,
             headers,
@@ -135,7 +136,7 @@ impl PredictWalletWebSocketClient {
             heartbeat_timeout_secs: Some(45),
             idle_timeout_ms: None,
             writer_capacity: Some(128),
-            backend: config.transport_backend,
+            backend,
             proxy_url: None,
             max_message_size_bytes: Some(2 * 1024 * 1024),
             max_frame_size_bytes: Some(2 * 1024 * 1024),

@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 
 use ahash::AHashMap;
+use anyhow::Context;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use nautilus_common::providers::{InstrumentProvider, InstrumentStore};
@@ -251,19 +252,44 @@ pub(crate) fn instruments_from_market_with_window(
         SNAPSHOT_SIZE_PRECISION,
     )?;
     let currency = Currency::get_or_create_crypto("USDT");
-    let info = market
+    let start_price = market
         .variant_data
         .as_ref()
         .filter(|variant| variant.variant_type == "CRYPTO_UP_DOWN")
         .and_then(|variant| variant.start_price)
-        .map(|price| Params::new([("start_price".into(), price.to_string().into())].into()));
+        .map(|price| ("start_price".to_owned(), price.to_string().into()));
+    // Both protocols can expose positionId. Only the category decides the route.
+    let protocol = market.protocol.map(|protocol| {
+        let name = match protocol {
+            crate::http::models::PredictMarketProtocol::Predict => "PREDICT",
+            crate::http::models::PredictMarketProtocol::Legacy => "LEGACY",
+        };
+        ("predict_protocol".to_owned(), name.into())
+    });
+    let metadata = Params::new(start_price.into_iter().chain(protocol).collect());
+    let info = (!metadata.is_empty()).then_some(metadata);
     let instruments = [yes, no]
         .into_iter()
         .map(|outcome| {
             let instrument_id = instrument_id_from_outcome(market.id, outcome.index_set)?;
             let binary = BinaryOption::builder()
                 .instrument_id(instrument_id)
-                .raw_symbol(Symbol::new(outcome.on_chain_id.as_str()))
+                .raw_symbol(Symbol::new(
+                    if market.protocol == Some(crate::http::models::PredictMarketProtocol::Predict)
+                    {
+                        outcome
+                            .position_id
+                            .as_deref()
+                            .filter(|id| !id.is_empty())
+                            .context("Predict V2 outcome lacks position ID")?
+                    } else {
+                        anyhow::ensure!(
+                            !outcome.on_chain_id.is_empty(),
+                            "Predict legacy outcome lacks token ID"
+                        );
+                        outcome.on_chain_id.as_str()
+                    },
+                ))
                 .asset_class(AssetClass::Alternative)
                 .currency(currency)
                 .activation_ns(UnixNanos::from(window.as_ref().map_or(0, |w| w.start_ns)))
@@ -319,6 +345,24 @@ mod tests {
         http::models::{PredictMarket, PredictResponse},
         predict_crypto_up_down_orderbook_data_type, register_predict_custom_data,
     };
+
+    #[test]
+    fn predict_protocol_instruments_use_position_ids() {
+        let mut market: PredictMarket = serde_json::from_value(serde_json::json!({"id":42,"title":"Synthetic binary market","decimalPrecision":2,"categorySlug":"synthetic","outcomes":[{"name":"YES","indexSet":1,"onChainId":"11","positionId":"111"},{"name":"NO","indexSet":2,"onChainId":"22","positionId":"222"}]})).unwrap();
+        market.protocol = Some(crate::http::models::PredictMarketProtocol::Predict);
+        let (_, instruments) = instruments_from_market(&market, 1.into()).unwrap();
+        assert_eq!(instruments[0].raw_symbol().as_str(), "111");
+        for instrument in &instruments {
+            assert_eq!(instrument.info().unwrap()["predict_protocol"], "PREDICT");
+        }
+        assert_eq!(instruments[1].raw_symbol().as_str(), "222");
+        market.protocol = Some(crate::http::models::PredictMarketProtocol::Legacy);
+        let (_, instruments) = instruments_from_market(&market, 1.into()).unwrap();
+        assert_eq!(instruments[0].raw_symbol().as_str(), "11");
+        for instrument in &instruments {
+            assert_eq!(instrument.info().unwrap()["predict_protocol"], "LEGACY");
+        }
+    }
 
     #[test]
     fn parses_official_btc_up_down_fixture_into_two_instruments() {

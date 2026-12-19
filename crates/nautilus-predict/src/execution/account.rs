@@ -24,7 +24,7 @@ use std::{
 };
 
 use ahash::AHashMap;
-use alloy::primitives::B256;
+use alloy::primitives::{B256, U256};
 use anyhow::Context;
 use nautilus_common::{
     clients::ExecutionClient, factories::OrderEventFactory, messages::execution::QueryAccount,
@@ -38,7 +38,7 @@ use nautilus_model::{
     enums::{AccountType, OrderSide, OrderType},
     events::AccountState,
     identifiers::{ClientOrderId, InstrumentId, VenueOrderId},
-    instruments::InstrumentAny,
+    instruments::{Instrument, InstrumentAny},
     types::{Currency, Money, Price},
 };
 use nautilus_network::websocket::AuthTracker;
@@ -121,7 +121,55 @@ pub(super) struct AccountSyncState {
 pub(super) struct ConfirmedAccount {
     pub epoch: u64,
     pub rows: Arc<AHashMap<B256, Arc<PredictOrderData>>>,
+    pub v2_rows: Arc<AHashMap<B256, Arc<V2OpenReservation>>>,
     pub balance: crate::blockchain::models::PredictBalanceSnapshot,
+}
+
+#[derive(Debug)]
+pub(super) struct V2OpenReservation {
+    order: crate::http::v2::PredictV2OrderState,
+    collateral: Money,
+}
+
+async fn collect_v2_reservations(
+    config: &PredictExecutionClientConfig,
+) -> anyhow::Result<AHashMap<B256, Arc<V2OpenReservation>>> {
+    use crate::http::v2::{PredictV2FeeQuery, PredictV2Side};
+    let mut result = AHashMap::new();
+    if !config.v2_reconciliation_enabled() {
+        return Ok(result);
+    }
+    for order in config
+        .session
+        .collect_v2_open_orders(config.report_page_size, config.max_report_pages)
+        .await?
+    {
+        let collateral = if order.side == PredictV2Side::Bid && !order.amount_remaining.is_zero() {
+            let estimate = config
+                .session
+                .request_v2_fee_estimate(&PredictV2FeeQuery {
+                    position_id: order.position_id,
+                    side: order.side,
+                    price: order.price,
+                    shares: order.amount_remaining,
+                    time_in_force: order.time_in_force,
+                    is_post_only: Some(order.is_post_only),
+                })
+                .await?;
+            let total = estimate
+                .collateral
+                .checked_add(estimate.max_fee)
+                .ok_or_else(|| anyhow::anyhow!("Predict V2 remaining reserve overflow"))?;
+            external_reservation(exact_wei(total.max(estimate.required_collateral))?)?
+        } else {
+            Money::zero(Currency::USDT())
+        };
+        result.insert(
+            order.hash,
+            Arc::new(V2OpenReservation { order, collateral }),
+        );
+    }
+    Ok(result)
 }
 
 impl AccountSync {
@@ -182,18 +230,20 @@ impl AccountSyncState {
         if let Some(base) = &mut self.confirmed
             && hashes.iter().any(|id| {
                 self.confirmed_terminal.contains(id)
-                    && id
-                        .as_str()
-                        .parse::<B256>()
-                        .is_ok_and(|hash| base.rows.contains_key(&hash))
+                    && id.as_str().parse::<B256>().is_ok_and(|hash| {
+                        base.rows.contains_key(&hash) || base.v2_rows.contains_key(&hash)
+                    })
             })
         {
-            let rows = Arc::make_mut(&mut Arc::make_mut(base).rows);
+            let base = Arc::make_mut(base);
+            let rows = Arc::make_mut(&mut base.rows);
+            let v2_rows = Arc::make_mut(&mut base.v2_rows);
             for id in hashes {
                 if self.confirmed_terminal.contains(id)
                     && let Ok(hash) = id.as_str().parse::<B256>()
                 {
                     rows.remove(&hash);
+                    v2_rows.remove(&hash);
                 }
             }
         }
@@ -271,7 +321,11 @@ impl AccountReporter {
                 tokio::try_join!(
                     async {
                         if verify_open {
-                            collect_open_orders(&self.config).await.map(Some)
+                            tokio::try_join!(
+                                collect_open_orders(&self.config),
+                                collect_v2_reservations(&self.config)
+                            )
+                            .map(Some)
                         } else {
                             Ok(None)
                         }
@@ -310,7 +364,7 @@ impl AccountReporter {
         }
         let (rows, snapshot) = collected.context("Predict account collection timed out")??;
         let rows = rows
-            .map(|rows| {
+            .map(|(rows, v2_rows)| {
                 let mut by_hash = AHashMap::with_capacity(rows.len());
                 for row in rows {
                     let hash = open_order_hash(&row)?;
@@ -320,7 +374,11 @@ impl AccountReporter {
                         "Predict duplicate OPEN hash"
                     );
                 }
-                Ok::<_, anyhow::Error>(Arc::new(by_hash))
+                anyhow::ensure!(
+                    by_hash.keys().all(|hash| !v2_rows.contains_key(hash)),
+                    "Predict OPEN hash appears in two protocols"
+                );
+                Ok::<_, anyhow::Error>((Arc::new(by_hash), Arc::new(v2_rows)))
             })
             .transpose()?;
         let collected = {
@@ -346,22 +404,24 @@ impl AccountReporter {
                     "Predict account snapshot block regressed or changed at the same height"
                 );
             }
-            let rows = if let Some(rows) = rows {
+            let (rows, v2_rows) = if let Some(rows) = rows {
                 state.open_collected = open_requested;
                 rows
             } else {
                 // Use the latest retained OPEN view: Native purge may have trimmed it during IO.
-                state
+                let base = state
                     .confirmed
                     .as_ref()
                     .filter(|base| base.epoch == epoch)
-                    .ok_or_else(|| anyhow::anyhow!("Predict cash refresh lost its OPEN baseline"))?
-                    .rows
-                    .clone()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Predict cash refresh lost its OPEN baseline")
+                    })?;
+                (base.rows.clone(), base.v2_rows.clone())
             };
             let collected = Arc::new(ConfirmedAccount {
                 epoch,
                 rows,
+                v2_rows,
                 balance: snapshot,
             });
             state.confirmed = Some(Arc::clone(&collected));
@@ -438,6 +498,9 @@ impl AccountReporter {
             let Some(base) = state.confirmed.as_ref() else {
                 return Ok(None);
             };
+            if !base.v2_rows.is_empty() {
+                return Ok(None);
+            }
             let Some(previous) = previous else {
                 return Ok(None);
             };
@@ -595,6 +658,7 @@ impl AccountReporter {
                 },
                 base.rows
                     .keys()
+                    .chain(base.v2_rows.keys())
                     .copied()
                     .filter(|hash| {
                         state
@@ -649,7 +713,7 @@ impl AccountReporter {
         let cash = CashAccount::new(initial, false, false);
         let mut native_by_hash = HashMap::new();
         // Only a nonempty remote OPEN baseline needs Native hash correlation.
-        if !base.rows.is_empty() {
+        if !base.rows.is_empty() || !base.v2_rows.is_empty() {
             for (order, registered, _) in &orders {
                 if let Some(hash) = order
                     .venue_order_id()
@@ -720,6 +784,45 @@ impl AccountReporter {
             locked = locked
                 .checked_add(reservation)
                 .ok_or_else(|| anyhow::anyhow!("Predict reservation aggregate overflow"))?;
+        }
+        for (&hash, row) in base.v2_rows.iter() {
+            if terminal.contains(&hash) {
+                continue;
+            }
+            anyhow::ensure!(represented.insert(hash), "Predict V2 OPEN hash duplicated");
+            if let Some(order) = native_by_hash
+                .get(&hash)
+                .copied()
+                .filter(|order| order.is_open() || order.is_inflight())
+            {
+                let instrument = instruments
+                    .get(&order.instrument_id())
+                    .ok_or_else(|| anyhow::anyhow!("Predict V2 reservation instrument missing"))?;
+                let side = match row.order.side {
+                    crate::http::v2::PredictV2Side::Bid => OrderSide::Buy,
+                    crate::http::v2::PredictV2Side::Ask => OrderSide::Sell,
+                };
+                anyhow::ensure!(
+                    order.order_side() == side
+                        && instrument
+                            .instrument
+                            .raw_symbol()
+                            .as_str()
+                            .parse::<U256>()?
+                            == row.order.position_id
+                        && crate::common::parse::decimal_to_wei(
+                            context::OrderView::submitted_quantity(order.as_ref()).as_decimal()
+                        )? == row.order.amount,
+                    "Predict V2 OPEN reservation differs from Native order"
+                );
+                routes.push((VenueOrderId::new(format!("{hash:#x}")), row.order.id));
+                if order.is_inflight() && !order.is_open() {
+                    continue;
+                }
+            }
+            locked = locked
+                .checked_add(row.collateral)
+                .ok_or_else(|| anyhow::anyhow!("Predict V2 reservation aggregate overflow"))?;
         }
         for (order, registered, market_buy_collateral) in
             orders.iter().filter(|(order, _, _)| order.is_open())

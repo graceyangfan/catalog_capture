@@ -1,0 +1,98 @@
+{
+  "restFinalOrder": {
+    "amount": "6000000000000000000",
+    "amountFilled": "5999999999999999999",
+    "marketId": 42,
+    "id": "1",
+    "currency": "USDT",
+    "order": {
+      "salt": "1",
+      "maker": "0x0000000000000000000000000000000000000065",
+      "signer": "0x0000000000000000000000000000000000000065",
+      "taker": "0x0000000000000000000000000000000000000000",
+      "tokenId": "11",
+      "makerAmount": "1560000000000000000",
+      "takerAmount": "6000000000000000000",
+      "expiration": "0",
+      "nonce": "0",
+      "feeRateBps": "200",
+      "side": 0,
+      "signatureType": 0,
+      "hash": "0x006e39497d6c4116b1f957ad8c55d6b587e1d5f30eda275696a421868fc64dec",
+      "signature": "0x"
+    },
+    "isNegRisk": false,
+    "isYieldBearing": false,
+    "rewardEarningRate": 0,
+    "status": "FILLED",
+    "strategy": "MARKET"
+  },
+  "successfulSettlements": [
+    {
+      "type": "orderTransactionSuccess",
+      "orderHash": "0x006e39497d6c4116b1f957ad8c55d6b587e1d5f30eda275696a421868fc64dec",
+      "walletAddress": "0x0000000000000000000000000000000000000065",
+      "orderId": "1",
+      "isMaker": false,
+      "settlementId": "synthetic-0",
+      "timestamp": 1000,
+      "details": {
+        "quantity": "6",
+        "quantityFilled": "6",
+        "price": "0.26",
+        "marketId": 42,
+        "outcomeIndex": 1,
+        "marketQuestion": "Example?",
+        "outcome": "YES",
+        "outcomeName": "YES",
+        "quoteType": "BID",
+        "value": "1.56",
+        "valueFilled": "1.56",
+        "strategyType": "MARKET",
+        "categorySlug": "example"
+      },
+      "fill": {
+        "executedPriceWei": "260000000000000000",
+        "executedSizeWei": "1351351351351351352",
+        "executedValueWei": "351351351351351351"
+      },
+      "fee": {
+        "type": "SHARES",
+        "amountWei": "27027027027027027"
+      }
+    },
+    {
+      "type": "orderTransactionSuccess",
+      "orderHash": "0x006e39497d6c4116b1f957ad8c55d6b587e1d5f30eda275696a421868fc64dec",
+      "walletAddress": "0x0000000000000000000000000000000000000065",
+      "orderId": "1",
+      "isMaker": false,
+      "settlementId": "synthetic-1",
+      "timestamp": 1001,
+      "details": {
+        "quantity": "6",
+        "quantityFilled": "6",
+        "price": "0.26",
+        "marketId": 42,
+        "outcomeIndex": 1,
+        "marketQuestion": "Example?",
+        "outcome": "YES",
+        "outcomeName": "YES",
+        "quoteType": "BID",
+        "value": "1.56",
+        "valueFilled": "1.56",
+        "strategyType": "MARKET",
+        "categorySlug": "example"
+      },
+      "fill": {
+        "executedPriceWei": "260000000000000000",
+        "executedSizeWei": "4648648648648648647",
+        "executedValueWei": "1208648648648648648"
+      },
+      "fee": {
+        "type": "SHARES",
+        "amountWei": "92972972972972972"
+      }
+    }
+  ]
+}

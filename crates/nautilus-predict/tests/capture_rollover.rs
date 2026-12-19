@@ -73,19 +73,15 @@ fn market(id: u64) -> Value {
     market
 }
 
-async fn category(RoutePath(slug): RoutePath<String>, State(venue): State<Venue>) -> String {
-    let markets = if slug == format!("btc-updown-5m-{}", venue.start_secs) {
-        vec![market(OLD)["data"].clone()]
-    } else if slug == format!("btc-updown-5m-{}", venue.start_secs + 300) {
-        vec![market(ABANDONED)["data"].clone()]
-    } else if slug == format!("btc-updown-5m-{}", venue.start_secs + 600) {
-        vec![market(NEW)["data"].clone()]
-    } else {
-        vec![]
-    };
-    json!({"success": true, "data": {"markets": markets}}).to_string()
+async fn rounds(RoutePath(slug): RoutePath<String>, State(venue): State<Venue>) -> String {
+    assert_eq!(slug, "btc-updown-5m");
+    let rounds = [OLD, ABANDONED, NEW].into_iter().enumerate().map(|(index, id)| {
+        let start = chrono::DateTime::from_timestamp((venue.start_secs + index as u64 * 300) as i64, 0).unwrap();
+        let end = start + chrono::Duration::minutes(5);
+        json!({"seriesSlug":slug,"protocol":"PREDICT","startsAt":start.to_rfc3339(),"endsAt":end.to_rfc3339(),"markets":[market(id)["data"].clone()]})
+    }).collect::<Vec<_>>();
+    json!({"success":true,"cursor":null,"data":rounds}).to_string()
 }
-
 async fn definition(RoutePath(id): RoutePath<u64>) -> String {
     assert!([OLD, ABANDONED, NEW].contains(&id));
     market(id).to_string()
@@ -251,7 +247,7 @@ async fn snapshot_compatibility_rolls_seals_reads_back_and_removes_recordings() 
     let _clock_guard = TestClock;
     let venue = Venue { start_secs };
     let router = Router::new()
-        .route("/v1/categories/{slug}", get(category))
+        .route("/v1/series/{slug}/rounds", get(rounds))
         .route("/v1/markets/{id}", get(definition))
         .route("/ws", get(websocket))
         .with_state(venue);

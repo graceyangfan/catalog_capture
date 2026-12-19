@@ -14,6 +14,7 @@ official SDK minimum-out mode at 0/100 bps, FOK true in both cases.
 
 import argparse
 import json
+import os
 import threading
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -30,13 +31,14 @@ from run_predict_resting_live import final_cleanup
 def run(submit, native_evidence, minimum_out_controls=False):
     if not submit:
         raise CaptureError("explicit --submit required")
+    market_id = int(os.environ["PREDICT_PROBE_MARKET_ID"])
     native = native_evidence.resolve()
     if native.parent != (ROOT / "data/predict-validation").resolve():
         raise CaptureError("expected a local Native probe evidence directory")
     source = json.loads((native / "summary.json").read_text())
     oracle = json.loads((native / "sdk_comparison.json").read_text())
     if not (
-        source["marketId"] == 2508071
+        source["marketId"] == market_id
         and source["price"] == ".80"
         and source["quantity"] == "1.25"
         and source["nodeExitCode"] == 0
@@ -61,7 +63,7 @@ def run(submit, native_evidence, minimum_out_controls=False):
     output.mkdir()
     result = {
         "nativeEvidence": str(native),
-        "marketId": 2508071,
+        "marketId": market_id,
         "cancelTrigger": "wallet orderAccepted",
         "minimumOutControls": minimum_out_controls,
         "cases": [],
@@ -169,15 +171,15 @@ def run(submit, native_evidence, minimum_out_controls=False):
         if not ack.wait(25):
             raise CaptureError("wallet observer was not acknowledged")
         for index in range(2):
-            market = read("/v1/markets/2508071")["data"]
-            book = read("/v1/markets/2508071/orderbook")["data"]
+            market = read(f"/v1/markets/{market_id}")["data"]
+            book = read(f"/v1/markets/{market_id}/orderbook")["data"]
             ask = min(Decimal(str(p)) for p, _ in book["asks"])
             if not (
                 market["tradingStatus"] == "OPEN"
                 and market.get("resolution") is None
                 and market["isNegRisk"] is False
                 and market["isYieldBearing"] is True
-                and book["marketId"] == 2508071
+                and book["marketId"] == market_id
                 and Decimal(".83") <= ask <= Decimal(".90")
             ):
                 raise CaptureError("market moved outside the .03-.10 price gap")
@@ -192,7 +194,7 @@ def run(submit, native_evidence, minimum_out_controls=False):
                     is_min_amount_out=minimum_out_controls,
                 ),
                 Book(
-                    market_id=2508071,
+                    market_id=market_id,
                     update_timestamp_ms=0,
                     asks=[(".80", "1.25")],
                     bids=[],

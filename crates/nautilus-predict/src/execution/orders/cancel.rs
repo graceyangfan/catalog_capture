@@ -343,6 +343,13 @@ impl PredictExecutionClient {
             .as_str()
             .parse::<B256>()
             .map_err(|_| anyhow::anyhow!("Predict cancel venue ID is not an exchange hash"))?;
+        if let Some(probe) = &self.config.mainnet_probe {
+            anyhow::ensure!(
+                order.instrument_id() == probe.instrument
+                    && self.config.mainnet_probe_hash() == Some(hash),
+                "Predict probe cancellation requires the original submitted order"
+            );
+        }
         let Some(InstrumentAny::BinaryOption(instrument)) =
             cache.instrument(&order.instrument_id())
         else {
@@ -377,6 +384,12 @@ impl PredictExecutionClient {
         };
         let worker = CancelWorker {
             session: self.config.session.clone(),
+            is_v2: self
+                .fill_evidence
+                .lock()
+                .expect("fill evidence poisoned")
+                .v2_orders
+                .contains(&venue_id),
             orders: Arc::clone(&self.orders),
             client_order_id: cmd.client_order_id,
             command_id: cmd.command_id,
@@ -404,6 +417,7 @@ impl PredictExecutionClient {
 }
 
 struct CancelWorker {
+    is_v2: bool,
     use_gtd: bool,
     session: PredictAuthenticatedHttpClient,
     orders: context::OrderSnapshots<VenueOrderId>,
@@ -577,6 +591,33 @@ impl CancelWorker {
     }
 
     async fn execute(&self, guard: &mut CancelGuard) -> Result<(), CommandFailure> {
+        if self.is_v2 {
+            if !self.session_active() {
+                return Err(CommandFailure::not_sent(
+                    "Predict cancellation generation stopped",
+                ));
+            }
+            if self
+                .current_order()
+                .ok_or_else(|| CommandFailure::not_sent("Predict cancel lost native context"))?
+                .is_closed()
+            {
+                return Ok(());
+            }
+            guard.retain = true;
+            let receipt = self
+                .session
+                .request_remove_v2_hashes(&[self.hash])
+                .await
+                .map_err(|error| classify_http_command_failure(&error))?;
+            if receipt.rejected.contains(&format!("{:#x}", self.hash)) {
+                return Err(CommandFailure::VenueRejected(
+                    "Predict V2 removal rejected".into(),
+                ));
+            }
+            self.request_status();
+            return Ok(());
+        }
         let Some(id) = self.preflight(guard).await? else {
             return Ok(());
         };
@@ -621,12 +662,6 @@ impl CancelWorker {
             // Predict confirms removal from the book, without reporting settled or
             // still-matched quantity. Keep PendingCancel and its reservation until
             // the wallet or a signed-hash status query resolves the original order.
-            // Live 2026-12-04 UTC: order 10118708783 filled in the 07:21:45.550
-            // BSC block, before our 07:21:45.657 cancel request. Native saw Canceled
-            // at .717 and the fill at 07:26:26.848. The raw remove reply was not
-            // retained, so the incident establishes the race, not its HTTP partition.
-            // BSC receipt, OrderFilled log 429:
-            // https://bscscan.com/tx/0x85b4945201f1bc2451527c870f051fee961eea004f897db11c71f858a6625ab4#eventlog
             self.request_status();
             Ok(())
         } else {
@@ -643,6 +678,11 @@ impl CancelWorker {
 async fn execute_batch(entries: Vec<(CancelWorker, CancelGuard)>) {
     futures_util::stream::iter(entries)
         .map(|(worker, mut guard)| async move {
+            if worker.is_v2 {
+                let result = tokio::time::timeout(worker.timeout, worker.execute(&mut guard)).await;
+                worker.resolve(&mut guard, result);
+                return None;
+            }
             match tokio::time::timeout(worker.timeout, worker.preflight(&mut guard)).await {
                 Ok(Ok(Some(id))) => Some((worker, guard, id)),
                 Ok(Ok(None)) => None,

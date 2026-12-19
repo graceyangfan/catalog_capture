@@ -17,5 +17,6 @@
 pub mod models;
 pub mod parse;
 pub(crate) mod rpc;
+pub mod v2;
 
 pub use rpc::PredictChainClient;

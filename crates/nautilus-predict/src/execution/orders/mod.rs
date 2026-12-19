@@ -201,6 +201,27 @@ impl PredictExecutionClient {
         let validated = (|| -> anyhow::Result<_> {
             let market_price = submit::market_price(cmd.params.as_ref(), &order)?;
             let slippage_bps = submit::market_order_slippage_bps(cmd.params.as_ref(), &order)?;
+            let is_v2 = self
+                .metadata
+                .instruments
+                .get_cloned(&instrument.id())
+                .and_then(|entry| {
+                    entry
+                        .cached_market(
+                            self.clock.get_time_ns(),
+                            self.config
+                                .market_metadata_ttl_secs
+                                .saturating_mul(1_000_000_000),
+                        )
+                        .ok()
+                        .flatten()
+                })
+                .is_some_and(|metadata| {
+                    matches!(
+                        metadata.market.as_ref(),
+                        crate::http::market_models::ExecutionMarket::V2(_)
+                    )
+                });
             let values = terms(
                 &order,
                 &instrument,
@@ -208,6 +229,7 @@ impl PredictExecutionClient {
                 self.clock.get_time_ns().as_u64(),
                 market_price,
                 self.config.use_gtd,
+                is_v2,
             )?;
             let options = submit::limit_options(cmd.params.as_ref(), &order)?;
             Ok((values, options))

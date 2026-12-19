@@ -1,0 +1,348 @@
+{
+  "events": [
+    {
+      "path": "/v1/orders/0x5f8c4ed518ba5e6b3f690bccc238ea4f509fecf8ce9608c37c323e5a427b75d5",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "2000000000000000000",
+          "amountFilled": "0",
+          "marketId": 42,
+          "id": "40",
+          "currency": "USDT",
+          "order": {
+            "salt": "40",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "1000000000000000000",
+            "takerAmount": "2000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 0,
+            "signatureType": 0,
+            "hash": "0x5f8c4ed518ba5e6b3f690bccc238ea4f509fecf8ce9608c37c323e5a427b75d5",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "CANCELLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    },
+    {
+      "path": "/v1/orders/0xaea631ba573114cb7e4fb5da6db888aa32881aeeb5c969befb20ead655c563b1",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "3000000000000000000",
+          "amountFilled": "0",
+          "marketId": 42,
+          "id": "41",
+          "currency": "USDT",
+          "order": {
+            "salt": "41",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "1500000000000000000",
+            "takerAmount": "3000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 0,
+            "signatureType": 0,
+            "hash": "0xaea631ba573114cb7e4fb5da6db888aa32881aeeb5c969befb20ead655c563b1",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "CANCELLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    },
+    {
+      "path": "/v1/orders/0xe2c3ce3a1773e417a8bdd201c1ffc90fbfdd88189a653cdb6a754d2c16dcc0cb",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "4000000000000000000",
+          "amountFilled": "0",
+          "marketId": 42,
+          "id": "42",
+          "currency": "USDT",
+          "order": {
+            "salt": "42",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "2000000000000000000",
+            "takerAmount": "4000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 0,
+            "signatureType": 0,
+            "hash": "0xe2c3ce3a1773e417a8bdd201c1ffc90fbfdd88189a653cdb6a754d2c16dcc0cb",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "CANCELLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    },
+    {
+      "path": "/v1/orders/0xad6b0fb3e880dad23da6477c047a1ff560ecf595f218a52d082e885736e42b6e",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "5000000000000000000",
+          "amountFilled": "0",
+          "marketId": 42,
+          "id": "43",
+          "currency": "USDT",
+          "order": {
+            "salt": "43",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "2500000000000000000",
+            "takerAmount": "5000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 0,
+            "signatureType": 0,
+            "hash": "0xad6b0fb3e880dad23da6477c047a1ff560ecf595f218a52d082e885736e42b6e",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "CANCELLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    },
+    {
+      "path": "/v1/orders/0xad3f1f4b6baeadab2c938f426dbc9dd762d6aeff1e0c3aead03395ffff4f4852",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "6000000000000000000",
+          "amountFilled": "0",
+          "marketId": 42,
+          "id": "44",
+          "currency": "USDT",
+          "order": {
+            "salt": "44",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "3000000000000000000",
+            "takerAmount": "6000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 0,
+            "signatureType": 0,
+            "hash": "0xad3f1f4b6baeadab2c938f426dbc9dd762d6aeff1e0c3aead03395ffff4f4852",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "CANCELLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    },
+    {
+      "path": "/v1/orders/0xcf7433974312d00c89877375d18a5ebdf3dd78f5f6e48e5b4f53a7214c190df0",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "7000000000000000000",
+          "amountFilled": "0",
+          "marketId": 42,
+          "id": "45",
+          "currency": "USDT",
+          "order": {
+            "salt": "45",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "3500000000000000000",
+            "takerAmount": "7000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 0,
+            "signatureType": 0,
+            "hash": "0xcf7433974312d00c89877375d18a5ebdf3dd78f5f6e48e5b4f53a7214c190df0",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "CANCELLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    },
+    {
+      "path": "/v1/orders/0x006e39497d6c4116b1f957ad8c55d6b587e1d5f30eda275696a421868fc64dec",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "6000000000000000000",
+          "amountFilled": "5999999999999999999",
+          "marketId": 42,
+          "id": "1",
+          "currency": "USDT",
+          "order": {
+            "salt": "1",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "1560000000000000000",
+            "takerAmount": "6000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 0,
+            "signatureType": 0,
+            "hash": "0x006e39497d6c4116b1f957ad8c55d6b587e1d5f30eda275696a421868fc64dec",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "FILLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    },
+    {
+      "path": "/v1/orders/0x63b953b12d4a8b14358505461575a4e22cbaa3dd6a3371401569069184c28dbd",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "4000000000000000000",
+          "amountFilled": "4000000000000000000",
+          "marketId": 42,
+          "id": "50",
+          "currency": "USDT",
+          "order": {
+            "salt": "50",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "1600000000000000000",
+            "takerAmount": "4000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 0,
+            "signatureType": 0,
+            "hash": "0x63b953b12d4a8b14358505461575a4e22cbaa3dd6a3371401569069184c28dbd",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "FILLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    },
+    {
+      "path": "/v1/orders/0x12c030a0a78d448a08455b542a3a76e89582c98e092cc92dda45514427f4d3e8",
+      "method": "GET",
+      "query": {},
+      "status": 200,
+      "responseBody": {
+        "success": true,
+        "data": {
+          "amount": "5000000000000000000",
+          "amountFilled": "5000000000000000000",
+          "marketId": 42,
+          "id": "51",
+          "currency": "USDT",
+          "order": {
+            "salt": "51",
+            "maker": "0x0000000000000000000000000000000000000065",
+            "signer": "0x0000000000000000000000000000000000000065",
+            "taker": "0x0000000000000000000000000000000000000000",
+            "tokenId": "11",
+            "makerAmount": "5000000000000000000",
+            "takerAmount": "3000000000000000000",
+            "expiration": "0",
+            "nonce": "0",
+            "feeRateBps": "200",
+            "side": 1,
+            "signatureType": 0,
+            "hash": "0x12c030a0a78d448a08455b542a3a76e89582c98e092cc92dda45514427f4d3e8",
+            "signature": "0x"
+          },
+          "isNegRisk": false,
+          "isYieldBearing": false,
+          "rewardEarningRate": 0,
+          "status": "FILLED",
+          "strategy": "MARKET"
+        },
+        "cursor": null
+      }
+    }
+  ],
+  "orderWrites": 0,
+  "chainWrites": 0
+}

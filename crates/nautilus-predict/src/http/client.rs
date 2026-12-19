@@ -24,7 +24,9 @@ use nautilus_network::http::{
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::models::{PredictListResponse, PredictMarket, PredictMarketsResponse, PredictResponse};
+use super::models::{
+    PredictListResponse, PredictMarket, PredictMarketsResponse, PredictResponse, PredictSeriesRound,
+};
 
 const DEFAULT_HTTP_URL: &str = "https://api.predict.fun";
 
@@ -106,7 +108,7 @@ impl PredictHttpClient {
     ///
     /// Returns an error for request, decoding or market-identity failures.
     pub async fn request_market(&self, market_id: u64) -> anyhow::Result<PredictMarket> {
-        let payload: PredictResponse<PredictMarket> = self
+        let mut payload: PredictResponse<PredictMarket> = self
             .get(&format!("/v1/markets/{market_id}"), None::<&()>)
             .await?;
         anyhow::ensure!(
@@ -118,6 +120,34 @@ impl PredictHttpClient {
             "Predict response market ID {} did not match requested {market_id}",
             payload.data.id
         );
+        if payload
+            .data
+            .outcomes
+            .iter()
+            .any(|outcome| outcome.position_id.is_some())
+        {
+            let slug = payload
+                .data
+                .category_slug
+                .as_deref()
+                .context("Predict market lacks category identity")?;
+            let mut url = Url::parse(&format!("{}/v1/categories/", self.base_url))?;
+            url.path_segments_mut()
+                .expect("validated HTTP origin")
+                .pop_if_empty()
+                .push(slug);
+            #[derive(serde::Deserialize)]
+            struct Category {
+                slug: String,
+                protocol: super::models::PredictMarketProtocol,
+            }
+            let category: PredictResponse<Category> = self.get(url.path(), None::<&()>).await?;
+            anyhow::ensure!(
+                category.success && category.data.slug == slug,
+                "Predict category protocol identity mismatch"
+            );
+            payload.data.protocol = Some(category.data.protocol);
+        }
         Ok(payload.data)
     }
 
@@ -193,6 +223,32 @@ impl PredictHttpClient {
             "Predict market search reported success=false"
         );
         Ok(payload.data.markets)
+    }
+
+    /// Reads the current and upcoming rounds of a recurring market series.
+    pub async fn request_series_rounds(
+        &self,
+        slug: &str,
+    ) -> anyhow::Result<Vec<PredictSeriesRound>> {
+        anyhow::ensure!(!slug.trim().is_empty(), "Predict series slug is empty");
+        let mut url = Url::parse(&format!("{}/v1/series/", self.base_url))?;
+        url.path_segments_mut()
+            .expect("validated hierarchical HTTP origin")
+            .pop_if_empty()
+            .push(slug)
+            .push("rounds");
+        let payload: PredictListResponse<PredictSeriesRound> = self
+            .get(url.path(), Some(&[("status", "ACTIVE"), ("first", "5")]))
+            .await?;
+        anyhow::ensure!(
+            payload.success,
+            "Predict series response reported success=false"
+        );
+        anyhow::ensure!(
+            payload.data.iter().all(|round| round.series_slug == slug),
+            "Predict series response identity mismatch"
+        );
+        Ok(payload.data)
     }
 
     /// Fetches category markets, encoding the slug as one path segment.

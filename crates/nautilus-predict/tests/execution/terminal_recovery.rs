@@ -13,7 +13,7 @@ use super::*;
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!(
-        "../fixtures/private_api/native_market_filled_atomic_remainder_20261025.json"
+        "../fixtures/private_api/synthetic_atomic_remainder.json"
     ))
     .unwrap()
 }
@@ -24,7 +24,7 @@ fn recovery_order(row: &Value, quote: bool) -> OrderAny {
         .trader_id(trader_id())
         .instrument_id(instrument_id(1))
         .side(OrderSide::Buy)
-        .quantity(Quantity::from(if quote { "1.989" } else { "7.65" }))
+        .quantity(Quantity::from(if quote { "1.56" } else { "6" }))
         .quote_quantity(quote)
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
@@ -33,7 +33,7 @@ fn recovery_order(row: &Value, quote: bool) -> OrderAny {
             .apply(factory.generate_order_updated(
                 &order,
                 hash,
-                Quantity::from("7.65"),
+                Quantity::from("6"),
                 None,
                 None,
                 None,
@@ -89,8 +89,8 @@ fn recorded_rows() -> (Value, Vec<Value>) {
     for key in ["amount", "amountFilled", "strategy"] {
         row[key] = saved["restFinalOrder"][key].clone();
     }
-    row["order"]["makerAmount"] = json!("1989000000000000000");
-    row["order"]["takerAmount"] = json!("7650000000000000000");
+    row["order"]["makerAmount"] = json!("1560000000000000000");
+    row["order"]["takerAmount"] = json!("6000000000000000000");
     row["order"]["feeRateBps"] = json!("200");
     let fields = serde_json::from_value(row["order"].clone()).unwrap();
     let hash = nautilus_predict::signing::PredictOrderHasher::new(PredictEnvironment::BnbMainnet)
@@ -134,18 +134,18 @@ fn signed_quantity_validation_preserves_atomic_terms() {
     };
     assert!(parse(row.clone(), &original).is_ok());
     // At instrument precision 16 this differs only below its quantity increment.
-    row["order"]["takerAmount"] = json!("7650000000000000001");
+    row["order"]["takerAmount"] = json!("6000000000000000001");
     assert!(parse(row.clone(), &original).is_err());
     // A restored order with these exact signed terms must also be accepted,
     // independently of the instrument's lower display precision.
     let mut init = original.init_event().clone();
-    init.quantity = Quantity::from("7.650000000000000001");
+    init.quantity = Quantity::from("6.000000000000000001");
     let mut atomic = OrderAny::try_from(init).unwrap();
     for event in original.events().iter().skip(1) {
         atomic.apply((*event).clone()).unwrap();
     }
     assert!(parse(row.clone(), &atomic).is_ok());
-    row["order"]["takerAmount"] = json!("7650000000000000002");
+    row["order"]["takerAmount"] = json!("6000000000000000002");
     assert!(parse(row, &atomic).is_err());
 }
 
@@ -278,7 +278,7 @@ async fn filled_atomic_remainder_closes_pending_commands_and_replays_without_new
                 }
                 let report = recover(&client, &mut rx, &mut engine, &original).await;
                 assert_eq!(report.order_status, OrderStatus::Filled);
-                assert_eq!(report.filled_qty, Quantity::from("7.649999999999999999"));
+                assert_eq!(report.filled_qty, Quantity::from("5.999999999999999999"));
                 assert_eq!(report.quantity, report.filled_qty);
                 assert_eq!(report.filled_qty.precision, 18);
                 if fills_first && pending_status != OrderStatus::Accepted {
@@ -326,7 +326,7 @@ async fn filled_atomic_remainder_closes_pending_commands_and_replays_without_new
                         .borrow()
                         .positions(None, Some(&instrument_id(1)), None, None, None)[0]
                         .clone();
-                assert_eq!(position.quantity, Quantity::from("7.497"));
+                assert_eq!(position.quantity, Quantity::from("5.88"));
                 assert_eq!(position.events.len(), 2);
                 assert_eq!(
                     position
@@ -334,7 +334,7 @@ async fn filled_atomic_remainder_closes_pending_commands_and_replays_without_new
                         .iter()
                         .map(|fill| fill.quantity_commission.unwrap().as_decimal())
                         .sum::<Decimal>(),
-                    Decimal::from_str_exact("0.152999999999999999").unwrap()
+                    Decimal::from_str_exact("0.119999999999999999").unwrap()
                 );
                 assert!(
                     position
@@ -350,7 +350,7 @@ async fn filled_atomic_remainder_closes_pending_commands_and_replays_without_new
                 assert_eq!(replay.quantity(), restored.quantity());
                 assert_eq!(
                     replay.init_event().quantity,
-                    Quantity::from(if quote { "1.989" } else { "7.65" })
+                    Quantity::from(if quote { "1.56" } else { "6" })
                 );
                 let before = serde_json::to_value(&restored).unwrap();
                 // A new report revalidates the original signed quantity even after normalization.
@@ -465,13 +465,13 @@ async fn terminal_recovery_waits_for_missing_settlements_without_inventing_fills
         let mut engine = super::cancellations::engine(&cache);
         let report = recover(&client, &mut rx, &mut engine, &original).await;
         assert_eq!(report.order_status, OrderStatus::Filled);
-        assert_eq!(report.quantity, Quantity::from("7.65"));
+        assert_eq!(report.quantity, Quantity::from("6"));
         assert_eq!(
             report.filled_qty,
             Quantity::from(if known_count == 1 {
-                "2.293784615384615382"
+                "1.351351351351351352"
             } else {
-                "7.649999999999999999"
+                "5.999999999999999999"
             })
         );
         engine.reconcile_execution_report(&ExecutionReport::Order(Box::new(report)));
@@ -485,7 +485,7 @@ async fn terminal_recovery_waits_for_missing_settlements_without_inventing_fills
             known_count
         );
         // Once the endpoint cumulative and both settlements agree, Native can close.
-        row["amount"] = json!("7650000000000000000");
+        row["amount"] = json!("6000000000000000000");
         *server.state.order_snapshot.lock().unwrap() = Some(json!({"success":true,"data":row}));
         *server.state.match_snapshot.lock().unwrap() = Some(matches);
         let complete = recover(&client, &mut rx, &mut engine, &original).await;
@@ -498,14 +498,14 @@ async fn terminal_recovery_waits_for_missing_settlements_without_inventing_fills
         assert_eq!(restored.trade_ids().len(), 2);
         assert_eq!(
             restored.filled_qty(),
-            Quantity::from("7.649999999999999999")
+            Quantity::from("5.999999999999999999")
         );
         assert_eq!(
             cache
                 .borrow()
                 .positions(None, Some(&instrument_id(1)), None, None, None)[0]
                 .quantity,
-            Quantity::from("7.497")
+            Quantity::from("5.88")
         );
         assert!(server.state.creations.lock().unwrap().is_empty());
         assert!(server.state.removals.lock().unwrap().is_empty());
@@ -650,8 +650,8 @@ async fn recorded_partial_rejection_requires_independent_terminal_confirmation()
                     .clone();
                 engine.process(&pending(&current, pending_status));
             }
-            // Captured display cumulative is rounded to 7.650, while this one
-            // confirmed settlement is 2.293784615384615382. Neither is a new fill.
+            // Captured display cumulative is rounded to 6.000, while this one
+            // confirmed settlement is 1.351351351351351352. Neither is a new fill.
             let mut rejection = recorded_remainder_rejection(&partial);
             if cumulative != "rounded" {
                 rejection["details"]["quantityFilled"] = json!(if cumulative == "exact" {

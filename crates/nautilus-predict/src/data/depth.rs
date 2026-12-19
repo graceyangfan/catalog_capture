@@ -99,6 +99,37 @@ mod tests {
     use crate::{PredictOrderbookWire, instrument_id_from_outcome};
 
     #[test]
+    fn predict_protocol_book_keeps_pending_collateral_outside_native_depth() {
+        let context = PredictMarketContext {
+            market_id: 42,
+            yes_instrument_id: instrument_id_from_outcome(42, 1).unwrap(),
+            no_instrument_id: instrument_id_from_outcome(42, 2).unwrap(),
+            price_precision: 2,
+            size_precision: nautilus_model::types::fixed::FIXED_PRECISION,
+        };
+        let wire: PredictOrderbookWire = serde_json::from_str(r#"{
+            "version":1,"marketId":42,"updateTimestampMs":1234,"orderCount":3,
+            "bids":[[0.41,7.25]],"asks":[[0.45,12.5]],
+            "lastOrderSettled":{"id":"7","price":"0.42","kind":"LIMIT","marketId":42,"side":"Bid","outcome":"Yes"},
+            "settlementsPending":{"asks":[[0.45,50.75]],"bids":[]}
+        }"#).unwrap();
+        let snapshot = PredictOrderbookSnapshot::from_wire(&context, wire, 42.into()).unwrap();
+        assert_eq!(snapshot.order_count, 3);
+        assert_eq!(snapshot.ts_event.as_u64(), 1_234_000_000);
+        assert_eq!(
+            snapshot.settlements_pending.as_ref().unwrap().asks[0].value,
+            Decimal::new(5075, 2)
+        );
+        let yes =
+            depth_from_snapshot(&snapshot, &context, context.yes_instrument_id, None).unwrap();
+        let no = depth_from_snapshot(&snapshot, &context, context.no_instrument_id, None).unwrap();
+        assert_eq!(yes.asks.len(), 1);
+        assert_eq!(yes.asks[0].size.as_decimal(), Decimal::new(125, 1));
+        assert_eq!(no.bids[0].price.as_decimal(), Decimal::new(55, 2));
+        assert_eq!(no.bids[0].size, yes.asks[0].size);
+    }
+
+    #[test]
     fn full_depth_preserves_both_outcomes_and_replaces_disappeared_levels() {
         let context = PredictMarketContext {
             market_id: 2859346,

@@ -3,7 +3,7 @@
 // See https://www.gnu.org/licenses/LICENSE-3.0.html for license details.
 // -------------------------------------------------------------------------------------------------
 
-//! Public chain evidence, decoded independently of Python; no credentials or network.
+//! Synthetic ABI vectors for atomic rounding and fee refunds.
 #![cfg(feature = "execution")]
 
 use alloy::{
@@ -63,7 +63,7 @@ sol! {
 
 fn recording() -> Value {
     serde_json::from_str(include_str!(
-        "fixtures/private_api/live_chain_atomic_rounding_20261025.json"
+        "fixtures/private_api/synthetic_chain_rounding.json"
     ))
     .unwrap()
 }
@@ -134,7 +134,7 @@ fn public_counterparty_splits_reproduce_the_one_wei_share_shortfall() {
     let mut fees = U256::ZERO;
     let mut maker_cash = U256::ZERO;
     let mut fractions = U256::ZERO;
-    let requested = U256::from(7_650_000_000_000_000_000u64);
+    let requested = U256::from(6_000_000_000_000_000_000u64);
     for row in rows {
         let (orders, fills) = decoded(row);
         assert_eq!(orders.makerOrders.len(), 1);
@@ -176,10 +176,10 @@ fn public_counterparty_splits_reproduce_the_one_wei_share_shortfall() {
     assert_eq!(gross, requested - U256::from(1));
     assert_eq!(
         cash,
-        U256::from(1_989_000_000_000_000_000u64) - U256::from(1)
+        U256::from(1_560_000_000_000_000_000u64) - U256::from(1)
     );
-    assert_eq!(fees, U256::from(152_999_999_999_999_999u64));
-    assert_eq!(gross - fees, U256::from(7_497_000_000_000_000_000u64));
+    assert_eq!(fees, U256::from(119_999_999_999_999_999u64));
+    assert_eq!(gross - fees, U256::from(5_880_000_000_000_000_000u64));
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn chain_remaining_is_maker_asset_and_cannot_override_clob_filled() {
     assert_eq!(U256::from_be_slice(&result[..32]), U256::ZERO);
     assert_eq!(U256::from_be_slice(&result[32..]), U256::from(1));
     let history: Value = serde_json::from_str(include_str!(
-        "fixtures/private_api/live_market_history_readonly_20261025.json"
+        "fixtures/private_api/synthetic_market_history.json"
     ))
     .unwrap();
     let rest = history["events"]
@@ -236,7 +236,7 @@ fn chain_remaining_is_maker_asset_and_cannot_override_clob_filled() {
     assert_eq!(rest["responseBody"]["data"]["status"], "FILLED");
     assert_eq!(
         rest["responseBody"]["data"]["amountFilled"],
-        "7649999999999999999"
+        "5999999999999999999"
     );
     assert_eq!(saved["writes"], 0);
 }

@@ -54,12 +54,13 @@ def run(submit, matrix=False):
         raise CaptureError(
             "explicit --submit required; no authentication or order without it"
         )
+    market_id = int(os.environ["PREDICT_PROBE_MARKET_ID"])
     config = ROOT / "env/predict-native-market-probe.toml"
     manifest = ROOT / "logs/predict-native-market-probe.json"
     if config.exists() or manifest.exists():
         raise CaptureError("refusing to overwrite an existing run profile")
     _, private, identity, owner, builder, session, read = authenticated_context()
-    market = read("/v1/markets/2508071")["data"]
+    market = read(f"/v1/markets/{market_id}")["data"]
     if market["tradingStatus"] != "OPEN" or market.get("resolution") is not None:
         raise CaptureError("selected market is not unresolved/open")
     token = str(next(o["onChainId"] for o in market["outcomes"] if o["indexSet"] == 1))
@@ -89,8 +90,8 @@ def run(submit, matrix=False):
         try:
             case = cases[count]
             order = data["order"]
-            fresh = read("/v1/markets/2508071")["data"]
-            book = read("/v1/markets/2508071/orderbook")["data"]
+            fresh = read(f"/v1/markets/{market_id}")["data"]
+            book = read(f"/v1/markets/{market_id}/orderbook")["data"]
             ask = D(str(book["asks"][0][0]))
             expected = builder.get_market_order_amounts(
                 MarketHelperInput(

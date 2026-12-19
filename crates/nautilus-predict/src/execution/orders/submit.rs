@@ -47,6 +47,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::execution) struct OrderTerms {
+    pub is_v2: bool,
     pub cost: Decimal,
     pub price: U256,
     pub shares: U256,
@@ -182,6 +183,7 @@ pub(in crate::execution) fn terms(
     now: u64,
     market_price: Option<U256>,
     use_gtd: bool,
+    is_v2: bool,
 ) -> anyhow::Result<OrderTerms> {
     // Native command admission owns the order-state check. This synchronous
     // conversion validates only venue-supported terms and exact signed amounts.
@@ -198,7 +200,8 @@ pub(in crate::execution) fn terms(
             OrderType::Limit =>
                 matches!(order.time_in_force(), TimeInForce::Gtc | TimeInForce::Gtd),
             OrderType::Market =>
-                matches!(order.time_in_force(), TimeInForce::Gtc | TimeInForce::Fok),
+                matches!(order.time_in_force(), TimeInForce::Gtc | TimeInForce::Fok)
+                    || (is_v2 && order.time_in_force() == TimeInForce::Ioc),
             _ => false,
         },
         "Predict LIMIT requires GTC/GTD; MARKET requires GTC/FOK"
@@ -208,6 +211,7 @@ pub(in crate::execution) fn terms(
         "Predict venue reduce-only is unsupported"
     );
     let quote_buy = order.is_quote_quantity();
+    anyhow::ensure!(!is_v2 || !quote_buy, "Predict V2 requires share quantity");
     let original_budget = context::OrderView::quote_buy_budget(order);
     anyhow::ensure!(
         !quote_buy
@@ -243,7 +247,7 @@ pub(in crate::execution) fn terms(
             "Predict SDK quantity minimum is 0.01 shares"
         );
         anyhow::ensure!(
-            significant_digits(px) <= 3 && significant_digits(qty) <= 5,
+            is_v2 || (significant_digits(px) <= 3 && significant_digits(qty) <= 5),
             "Predict SDK amount preparation would change original native terms"
         );
     }
@@ -309,12 +313,15 @@ pub(in crate::execution) fn terms(
     );
     anyhow::ensure!(
         instrument.quote_currency() == Currency::USDT()
-            && (order.order_type() == OrderType::Market
+            && (is_v2
+                || order.order_type() == OrderType::Market
                 || cost.round_dp(u32::from(Currency::USDT().precision)) == cost),
         "Predict collateral requires exact native USDT representation"
     );
     let expiry = match order.time_in_force() {
-        TimeInForce::Gtc | TimeInForce::Fok if order.order_type() == OrderType::Market => {
+        TimeInForce::Gtc | TimeInForce::Fok | TimeInForce::Ioc
+            if order.order_type() == OrderType::Market =>
+        {
             now / 1_000_000_000 + 300
         }
         TimeInForce::Gtc => GTC_EXPIRY_SECS,
@@ -361,6 +368,7 @@ pub(in crate::execution) fn terms(
         _ => {}
     }
     Ok(OrderTerms {
+        is_v2,
         cost,
         price: decimal_wei(px)?,
         shares,
@@ -554,6 +562,109 @@ impl SubmitWorker {
         }
     }
 
+    async fn check_mainnet_probe(
+        &self,
+        market: &crate::http::v2::PredictV2Market,
+        prepared: &crate::execution::v2::PreparedV2Order,
+    ) -> anyhow::Result<()> {
+        let session = &self.config.session;
+        let chain = crate::blockchain::PredictChainClient::new(
+            self.config
+                .chain
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("Predict probe requires RPC"))?,
+        )?;
+        let signed = prepared.signed().order();
+        let unit = U256::from(1_000_000_000_000_000_000u64);
+        anyhow::ensure!(
+            signed.maker_amount == unit && signed.taker_amount == unit * U256::from(100),
+            "Predict probe signed amount mismatch"
+        );
+        let query = prepared.fee_query();
+        let (balance, allowance) = chain
+            .request_v2_buy_collateral(session.account_address())
+            .await?;
+        anyhow::ensure!(
+            balance >= unit && allowance >= unit,
+            "Predict probe balance or Exchange allowance insufficient"
+        );
+        let open = session
+            .collect_v2_open_orders(self.config.report_page_size, self.config.max_report_pages)
+            .await?;
+        anyhow::ensure!(
+            open.is_empty(),
+            "Predict probe requires no resting V2 orders"
+        );
+        let fee = session.request_v2_fee_estimate(&query).await?;
+        anyhow::ensure!(
+            fee.collateral == unit
+                && fee.maker_fee.is_zero()
+                && prepared.required_quote_reserve(&fee)? == unit,
+            "Predict probe exceeds one USDT including fees"
+        );
+        let index = market
+            .outcomes
+            .iter()
+            .find(|o| o.position_id == signed.position_id)
+            .map(|o| o.index_set);
+        self.check_probe_book(market.id, index, signed.expiration)
+            .await
+    }
+
+    async fn check_probe_book(
+        &self,
+        market_id: u64,
+        index: Option<u8>,
+        expiration: u64,
+    ) -> anyhow::Result<()> {
+        let book = self
+            .config
+            .session
+            .request_execution_orderbook(market_id)
+            .await?;
+        let now = self.clock.get_time_ns().as_u64() / 1_000_000;
+        let ttl = expiration.saturating_sub(now / 1000);
+        anyhow::ensure!(
+            (120..=180).contains(&ttl),
+            "Predict probe requires a short GTD lifetime"
+        );
+        anyhow::ensure!(
+            book.market_id == market_id
+                && now
+                    .checked_sub(book.update_timestamp_ms)
+                    .is_some_and(|age| age <= 5000),
+            "Predict probe requires a fresh market book"
+        );
+        let bid = book
+            .bids
+            .iter()
+            .filter(|x| x.1 > Decimal::ZERO)
+            .map(|x| x.0)
+            .max();
+        let ask = book
+            .asks
+            .iter()
+            .filter(|x| x.1 > Decimal::ZERO)
+            .map(|x| x.0)
+            .min();
+        let (Some(bid), Some(ask)) = (bid, ask) else {
+            anyhow::bail!("Predict probe requires both sides")
+        };
+        let floor = Decimal::new(2, 1);
+        anyhow::ensure!(
+            bid > Decimal::ZERO
+                && ask < Decimal::ONE
+                && bid < ask
+                && match index {
+                    Some(1) => bid >= floor,
+                    Some(2) => Decimal::ONE - ask >= floor,
+                    _ => false,
+                },
+            "Predict probe limit too close to the book"
+        );
+        Ok(())
+    }
+
     async fn submit(&self, guard: &mut SubmissionGuard) -> Result<(), CommandFailure> {
         let preparation = self
             .config
@@ -568,16 +679,128 @@ impl SubmitWorker {
         let metadata = self
             .execution_market()
             .map_err(|error| CommandFailure::NotSent(error.to_string()))?;
-        let nonce = self
-            .metadata
-            .nonce(metadata.market.exchange())
-            .ok_or_else(|| {
-                CommandFailure::not_sent("Predict account signing nonce is not prepared")
-            })?;
-        let (signed, amounts) = self
-            .prepare_order(&metadata.market, nonce)
-            .map_err(|error| CommandFailure::NotSent(error.to_string()))?;
-        let id = VenueOrderId::new(format!("{:#x}", signed.hash()));
+        use crate::http::market_models::ExecutionMarket;
+        if self.terms.is_v2 != matches!(metadata.market.as_ref(), ExecutionMarket::V2(_)) {
+            return Err(CommandFailure::not_sent(
+                "Predict signing protocol changed during admission",
+            ));
+        }
+        if let Some(probe) = &self.config.mainnet_probe {
+            if self.terms.is_v2 != probe.is_v2
+                || self.order.instrument_id() != probe.instrument
+                || self.order.order_type() != OrderType::Limit
+                || !self.order.is_post_only()
+                || self.order.order_side() != OrderSide::Buy
+                || self.order.time_in_force() != TimeInForce::Gtd
+                || self.terms.cost != Decimal::ONE
+                || self.terms.price != U256::from(10_000_000_000_000_000u64)
+            {
+                return Err(CommandFailure::not_sent(
+                    "Predict probe requires the selected one-cent post-only GTD bid for one USDT",
+                ));
+            }
+            probe
+                .claimed
+                .set(())
+                .map_err(|_| CommandFailure::not_sent("Predict probe already consumed"))?;
+        }
+        let (legacy, v2, hash, nonce) = match metadata.market.as_ref() {
+            ExecutionMarket::Legacy(market) => {
+                let nonce = self.metadata.nonce(market.exchange()).ok_or_else(|| {
+                    CommandFailure::not_sent("Predict account signing nonce is not prepared")
+                })?;
+                let (signed, amounts) = self
+                    .prepare_order(market, nonce)
+                    .map_err(|error| CommandFailure::NotSent(error.to_string()))?;
+                if self.config.mainnet_probe.is_some() {
+                    let unit = U256::from(1_000_000_000_000_000_000u64);
+                    let fields = signed.order();
+                    if market.exchange() != crate::common::contracts::PredictExchangeType::Standard
+                        || fields.maker_amount != unit
+                        || fields.taker_amount != unit * U256::from(100)
+                        || market.trading_status != "OPEN"
+                        || market.outcomes.len() != 2
+                    {
+                        return Err(CommandFailure::not_sent(
+                            "Predict legacy probe terms invalid",
+                        ));
+                    }
+                    let index = market
+                        .outcomes
+                        .iter()
+                        .find(|o| o.on_chain_id == fields.token_id)
+                        .map(|o| o.index_set);
+                    let expiry = u64::try_from(fields.expiration)
+                        .map_err(|_| CommandFailure::not_sent("Invalid probe expiry"))?;
+                    if self
+                        .definition
+                        .instrument
+                        .expiration_ns()
+                        .is_none_or(|t| t.as_u64() / 1_000_000_000 <= expiry)
+                    {
+                        return Err(CommandFailure::not_sent(
+                            "Predict round ends before probe expiry",
+                        ));
+                    }
+                    self.check_probe_book(market.id, index, expiry)
+                        .await
+                        .map_err(|e| CommandFailure::NotSent(e.to_string()))?;
+                }
+                let hash = signed.hash();
+                (
+                    Some((signed, amounts)),
+                    None,
+                    hash,
+                    Some((market.exchange(), nonce)),
+                )
+            }
+            ExecutionMarket::V2(market) => {
+                if self.config.session.environment()
+                    == crate::common::environment::PredictEnvironment::BnbMainnet
+                    && self.config.mainnet_probe.is_none()
+                {
+                    return Err(CommandFailure::not_sent(
+                        "Predict V2 mainnet submission is disabled",
+                    ));
+                }
+                if context::OrderView::quote_buy_budget(self.order.as_ref()).is_some() {
+                    return Err(CommandFailure::not_sent(
+                        "Predict V2 requires share quantity",
+                    ));
+                }
+                let nautilus_model::instruments::InstrumentAny::BinaryOption(instrument) =
+                    &self.definition.instrument
+                else {
+                    return Err(CommandFailure::not_sent(
+                        "Predict V2 requires binary instrument",
+                    ));
+                };
+                let prepared = crate::execution::v2::prepare_native_order(
+                    &self.order,
+                    instrument,
+                    market,
+                    &self.signer,
+                    self.config.session.account_address(),
+                    crate::execution::v2::PredictV2Preparation {
+                        salt: self.salt,
+                        now: self.clock.get_time_ns(),
+                        stp: self.limit_options.self_trade_prevention.unwrap_or(
+                            crate::http::command_models::PredictSelfTradePrevention::CancelTaker,
+                        ),
+                        market_amounts: self.terms.market,
+                    },
+                )
+                .map_err(|error| CommandFailure::NotSent(error.to_string()))?;
+                if self.config.mainnet_probe.is_some() {
+                    self.check_mainnet_probe(market, &prepared)
+                        .await
+                        .map_err(|err| CommandFailure::NotSent(err.to_string()))?;
+                }
+                let hash = prepared.signed().hash();
+                (None, Some(prepared), hash, None)
+            }
+        };
+        let id = VenueOrderId::new(format!("{hash:#x}"));
         // These values derive only from immutable command inputs. Prepare them
         // before serializing shared correlation and reservation registration.
         let snapshot = Arc::new(context::WorkerOrder::capture(&self.order));
@@ -599,12 +822,23 @@ impl SubmitWorker {
                 .nonces
                 .lock()
                 .expect("signing nonces poisoned");
-            if nonces[metadata.market.exchange().cache_index()] != Some(nonce)
+            // The async collateral and book checks can straddle a round boundary.
+            let now = self.clock.get_time_ns();
+            if v2.is_some()
+                && self
+                    .definition
+                    .instrument
+                    .expiration_ns()
+                    .is_none_or(|end| now >= end)
+            {
+                return Err(CommandFailure::not_sent(
+                    "Predict V2 market expired during admission",
+                ));
+            }
+            if nonce.is_some_and(|(exchange, nonce)| nonces[exchange.cache_index()] != Some(nonce))
                 || !self.available()
                 || !self.current_definition()
-                || !self
-                    .clock
-                    .get_time_ns()
+                || !now
                     .as_u64()
                     .checked_sub(metadata.observed.as_u64())
                     .is_some_and(|age| age < self.config.market_metadata_ttl_secs * 1_000_000_000)
@@ -653,10 +887,21 @@ impl SubmitWorker {
                     })?
                     .venue_id = Some(id);
                 // Install correlation before POST. Only immutable snapshots are stored here.
+                if v2.is_some() {
+                    self.fill_evidence
+                        .lock()
+                        .expect("fill evidence poisoned")
+                        .register_v2_order(id);
+                }
                 orders.insert(id, snapshot);
                 sync.active_orders
                     .insert(self.order.client_order_id(), Some(id));
                 guard.venue_id = Some(id);
+                if let Some(probe) = &self.config.mainnet_probe {
+                    probe.transmitted.set(hash).map_err(|_| {
+                        CommandFailure::not_sent("Predict probe already registered")
+                    })?;
+                }
                 guard.transmitted = true;
             }
             lock_acquired
@@ -683,27 +928,8 @@ impl SubmitWorker {
         // Public correlation metadata survives an ambiguous reply without exposing signed
         // payloads. This is transmission intent, never a venue acceptance acknowledgement.
         log::info!(
-            "Predict transmitting order: client_order_id={} order_hash={:#x}",
-            self.order.client_order_id(),
-            signed.hash(),
-        );
-        log::debug!(
-            "Predict prepared order: client_order_id={} order_hash={:#x} instrument_id={} native_order_type={:?} native_tif={:?} initial_quote_quantity={} initial_quantity={} prepared_quantity={} wire_strategy={} is_post_only={:?} is_fill_or_kill={:?} slippage_bps={:?} price_per_share_wei={} maker_amount_wei={} taker_amount_wei={}",
-            self.order.client_order_id(),
-            signed.hash(),
-            self.order.instrument_id(),
-            self.order.order_type(),
-            self.order.time_in_force(),
-            self.order.init_event().quote_quantity,
-            self.order.init_event().quantity,
-            self.order.quantity(),
-            if amounts.is_some() { "MARKET" } else { "LIMIT" },
-            amounts.is_none().then_some(self.limit_options.is_post_only),
-            (amounts.is_some() && self.order.time_in_force() == TimeInForce::Fok).then_some(true),
-            amounts.map(|amounts| amounts.slippage_bps),
-            amounts.map_or(self.terms.price, |amounts| amounts.price_per_share),
-            signed.order().maker_amount,
-            signed.order().taker_amount,
+            "Predict transmitting {} order",
+            if v2.is_some() { "V2" } else { "legacy" }
         );
         let timing = self.config.latency.as_ref().map(|probe| {
             if let Some(started) = self.command_started {
@@ -712,28 +938,45 @@ impl SubmitWorker {
             probe.count(crate::latency::LatencyCounter::CreateCalls);
             probe.timer(crate::latency::LatencyMetric::CreateRequest)
         });
-        let receipt = if let Some(amounts) = amounts {
-            if self.order.time_in_force() == TimeInForce::Fok {
+        let receipt =
+            if let (Some(prepared), ExecutionMarket::V2(market)) = (v2, metadata.market.as_ref()) {
+                let request = prepared
+                    .request()
+                    .map_err(|error| CommandFailure::NotSent(error.to_string()))?;
                 self.config
                     .session
-                    .request_create_market_fok_order(&signed, &amounts)
+                    .request_create_v2_order(market, &request)
                     .await
+                    .map(|receipt| (receipt.order_id, receipt.removal_locked_until))
+            } else if let Some((signed, amounts)) = legacy {
+                let receipt = if let Some(amounts) = amounts {
+                    if self.order.time_in_force() == TimeInForce::Fok {
+                        self.config
+                            .session
+                            .request_create_market_fok_order(&signed, &amounts)
+                            .await
+                    } else {
+                        self.config
+                            .session
+                            .request_create_market_order(&signed, &amounts)
+                            .await
+                    }
+                } else {
+                    self.config
+                        .session
+                        .request_create_limit_order_with_options(
+                            &signed,
+                            self.terms.price,
+                            self.limit_options,
+                        )
+                        .await
+                };
+                receipt.map(|receipt| (receipt.order_id, receipt.removal_locked_until))
             } else {
-                self.config
-                    .session
-                    .request_create_market_order(&signed, &amounts)
-                    .await
-            }
-        } else {
-            self.config
-                .session
-                .request_create_limit_order_with_options(
-                    &signed,
-                    self.terms.price,
-                    self.limit_options,
-                )
-                .await
-        };
+                return Err(CommandFailure::not_sent(
+                    "Predict signing protocol mismatch",
+                ));
+            };
         if let Some(timing) = timing {
             timing.finish();
         }
@@ -749,23 +992,35 @@ impl SubmitWorker {
                         reason: crate::http::error::PredictApiErrorReason::InvalidNonce,
                         ..
                     }
-                ) {
-                    self.metadata
-                        .invalidate_nonce(metadata.market.exchange(), nonce);
+                ) && let Some((exchange, nonce)) = nonce
+                {
+                    self.metadata.invalidate_nonce(exchange, nonce);
                 }
                 return Err(classify_http_command_failure(&error));
             }
         };
-        orders::register(&self.rest_ids, id, receipt.order_id).map_err(|error| {
+        orders::register(&self.rest_ids, id, receipt.0).map_err(|error| {
             self.account_refresh_required.store(true, Ordering::Release);
             CommandFailure::Ambiguous(error.to_string())
         })?;
         if self.terms.market.is_none() {
-            let removal_locked_until = receipt.removal_lock_deadline().map_err(|_| {
-                CommandFailure::ambiguous(
-                    "Predict create receipt has invalid removal lock timestamp",
-                )
-            })?;
+            let removal_locked_until = receipt
+                .1
+                .as_deref()
+                .map(|value| {
+                    chrono::DateTime::parse_from_rfc3339(value)
+                        .ok()
+                        .and_then(|time| time.timestamp_nanos_opt())
+                        .and_then(|ns| u64::try_from(ns).ok())
+                        .map(nautilus_core::UnixNanos::from)
+                        .ok_or(())
+                })
+                .transpose()
+                .map_err(|_| {
+                    CommandFailure::ambiguous(
+                        "Predict create receipt has invalid removal lock timestamp",
+                    )
+                })?;
             // Publish receipt metadata through the Native data channel.
             // An old transport generation cannot publish into a renewed session.
             if self.available()
@@ -795,6 +1050,9 @@ impl SubmitWorker {
                     log::warn!("Predict LIMIT receipt metadata channel closed");
                 }
             }
+        }
+        if self.terms.is_v2 {
+            self.account_sync.request_remote();
         }
         // The receipt's opaque code is never interpreted as native acceptance.
         Ok(())

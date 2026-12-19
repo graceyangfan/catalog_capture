@@ -30,6 +30,8 @@ use crate::{
     http::models::PredictMarket, providers::instruments_from_market_with_window,
 };
 
+const PRELOAD_NS: u64 = 15_000_000_000;
+
 pub(super) const MAX_DISCOVERY_REQUESTS: usize = 4;
 
 #[derive(Debug, Default)]
@@ -100,10 +102,13 @@ pub(super) struct DynamicSubscription {
     pub(super) version: u64,
     pub(super) current_market_id: Option<u64>,
     pub(super) pending_market_id: Option<u64>,
+    /// End of the latest registered round, pending or confirmed.
+    pub(super) window_end_ns: u64,
+    /// Only an adjacent preloaded round needs a publication fence.
+    pub(super) preloaded_start_ns: Option<u64>,
     /// Earliest UTC instant at which discovery must run again.
     ///
-    /// Active windows set rollover deadlines; future discoveries are rechecked at retry cadence.
-    /// Failed and future discovery use the short cadence, measured from completion.
+    /// Confirmed books schedule successor discovery. Missing rounds retry by expiry.
     pub(super) next_refresh_ns: u64,
 }
 
@@ -114,6 +119,8 @@ impl PredictDataSession {
             let state = &self.dynamic_subscriptions[&key];
             let selector = state.selector.clone();
             let version = state.version;
+            // Query the series at the boundary while the current book is still live.
+            let selection_ns = now_ns.max(state.window_end_ns);
             let known = [state.current_market_id, state.pending_market_id];
             let http = self.http_client.clone();
             let sender = self.discovery_tx.clone();
@@ -121,7 +128,8 @@ impl PredictDataSession {
             let task_cancel = cancellation.clone();
             let timeout = self.discovery_timeout;
             let request = async move {
-                let selected = discover_crypto_up_down_market(&http, &selector, now_ns).await?;
+                let selected =
+                    discover_crypto_up_down_market(&http, &selector, selection_ns).await?;
                 let market = if known.contains(&Some(selected.market_id)) {
                     None
                 } else {
@@ -158,24 +166,32 @@ impl PredictDataSession {
         }
         let now_ns = self.clock.get_time_ns().as_u64();
         // Every completion, including errors, gets a future deadline. Never catch up old ticks.
-        self.dynamic_subscriptions
+        let state = self
+            .dynamic_subscriptions
             .get_mut(key)
-            .expect("validated selector")
-            .next_refresh_ns =
+            .expect("validated selector");
+        state.next_refresh_ns =
             now_ns.saturating_add(self.dynamic_refresh_secs.saturating_mul(1_000_000_000));
+        if state.window_end_ns > now_ns {
+            state.next_refresh_ns = state.next_refresh_ns.min(state.window_end_ns);
+        }
         let (selected, market) = result
             .result
             .with_context(|| format!("Predict discovery failed for {key}"))?;
-        if let Some(deadline) = inactive_window_deadline(
-            selected.window.start_ns,
-            selected.window.end_ns,
-            now_ns,
-            self.dynamic_refresh_secs,
-        ) {
-            self.dynamic_subscriptions
-                .get_mut(key)
-                .expect("validated selector")
-                .next_refresh_ns = deadline;
+        let preload = selected.window.start_ns > now_ns
+            && selected.window.start_ns == state.window_end_ns
+            && selected.window.start_ns - now_ns <= PRELOAD_NS
+            && state.current_market_id.is_some()
+            && state.pending_market_id.is_none();
+        if !preload
+            && let Some(deadline) = inactive_window_deadline(
+                selected.window.start_ns,
+                selected.window.end_ns,
+                now_ns,
+                self.dynamic_refresh_secs,
+            )
+        {
+            state.next_refresh_ns = state.next_refresh_ns.min(deadline);
             return Ok(()); // Neither stale nor future windows may activate.
         }
         let (current_market_id, pending_market_id) = self
@@ -241,6 +257,8 @@ impl PredictDataSession {
             .get_mut(key)
             .context("Predict dynamic selector disappeared before activation")?;
         state.pending_market_id = Some(selected.market_id);
+        state.window_end_ns = selected.window.end_ns;
+        state.preloaded_start_ns = preload.then_some(selected.window.start_ns);
         state.next_refresh_ns = selected.window.end_ns;
         if let Some(stale_pending) = pending_market_id {
             self.remove_dynamic_market_if_unused(stale_pending);
@@ -341,6 +359,8 @@ impl PredictDataSession {
             }
             if let Some(state) = self.dynamic_subscriptions.get_mut(&key) {
                 state.current_market_id = Some(market_id);
+                state.preloaded_start_ns = None;
+                state.next_refresh_ns = state.window_end_ns.saturating_sub(PRELOAD_NS);
                 state.pending_market_id = None;
             }
             if let Some(previous_market_id) = previous_market_id {
@@ -448,6 +468,8 @@ mod tests {
                         version: 1,
                         current_market_id: None,
                         pending_market_id: None,
+                        window_end_ns: 0,
+                        preloaded_start_ns: None,
                         next_refresh_ns: 100,
                     },
                 );

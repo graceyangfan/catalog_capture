@@ -123,6 +123,81 @@ async fn collect_target_order(
     Ok((row, history))
 }
 
+/// Keep the protocol-specific wire facts intact until the Native report conversion.
+enum TargetCollection {
+    Legacy(PredictOrderData, Vec<PredictMatchData>),
+    V2(
+        crate::http::v2::PredictV2OrderState,
+        crate::http::v2::PredictV2Market,
+        Vec<crate::http::v2::PredictV2Match>,
+    ),
+}
+
+impl TargetCollection {
+    fn rest_id(&self) -> String {
+        match self {
+            Self::Legacy(row, _) => row.id.clone(),
+            Self::V2(row, _, _) => row.id.to_string(),
+        }
+    }
+    fn has_fills(&self) -> anyhow::Result<bool> {
+        Ok(match self {
+            Self::Legacy(row, _) => Decimal::from_str_exact(&row.amount_filled)? > Decimal::ZERO,
+            Self::V2(row, _, _) => !row.amount_filled.is_zero(),
+        })
+    }
+    fn prepare(
+        self,
+        venue_id: VenueOrderId,
+        context: &context::ReportContext<context::WorkerOrder>,
+        hasher: &PredictOrderHasher,
+        evidence: &fills::FillEvidence,
+        observed: UnixNanos,
+    ) -> anyhow::Result<(OrderStatusReport, Vec<fills::BufferedFill>)> {
+        match self {
+            Self::Legacy(row, matches) => {
+                prepare_target_report(venue_id, &row, matches, context, hasher, evidence, observed)
+            }
+            Self::V2(row, market, matches) => super::v2::prepare_target_report(
+                venue_id, &row, &market, matches, context, evidence, observed,
+            ),
+        }
+    }
+}
+
+async fn collect_target_protocol(
+    config: &PredictExecutionClientConfig,
+    hash: B256,
+    mode: HistoryRead,
+    is_v2: bool,
+    on_legacy_order: impl Fn(&PredictOrderData) -> anyhow::Result<()>,
+) -> anyhow::Result<TargetCollection> {
+    if !is_v2 {
+        let (row, matches) = collect_target_order(config, hash, mode, on_legacy_order).await?;
+        return Ok(TargetCollection::Legacy(row, matches));
+    }
+    config.session.ensure_account_identity().await?;
+    let row = config.session.request_v2_order(hash).await?;
+    let market = config.session.request_v2_market(row.market_id).await?;
+    let matches = if row.amount_filled.is_zero() && mode == HistoryRead::IfFilled {
+        Vec::new()
+    } else {
+        config
+            .session
+            .collect_v2_order_matches(
+                row.market_id,
+                hash,
+                config.report_page_size,
+                config.max_report_pages,
+            )
+            .await?
+    };
+    if row.amount_filled.is_zero() && (mode == HistoryRead::PendingTrade || !matches.is_empty()) {
+        return Err(super::recovery::HistoryPending.into());
+    }
+    Ok(TargetCollection::V2(row, market, matches))
+}
+
 // The local submission registry supplies correlation before Native acceptance, never order state.
 fn target_order_id(
     order: &impl context::OrderView,
@@ -312,6 +387,11 @@ pub(in crate::execution) fn order_report_task(
             venue_id,
             hash,
             HistoryRead::for_order(client, order.client_order_id()),
+            evidence
+                .lock()
+                .expect("fill evidence poisoned")
+                .v2_orders
+                .contains(&venue_id),
         ))
     })();
     let wallet = config.session.account_address();
@@ -324,10 +404,10 @@ pub(in crate::execution) fn order_report_task(
     let collection_cancellation = cancellation.clone();
     ExecutionReportTask::new(
         async move {
-            let (client_id, venue_id, hash, history_mode) = target?;
-            let (row, matches) = tokio::time::timeout(
+            let (client_id, venue_id, hash, history_mode, is_v2) = target?;
+            let collection = tokio::time::timeout(
                 Duration::from_secs(config.request_timeout_secs),
-                collect_target_order(&config, hash, history_mode, |row| {
+                collect_target_protocol(&config, hash, history_mode, is_v2, |row| {
                     anyhow::ensure!(
                         !collection_cancellation.is_cancelled(),
                         "Predict order report generation stopped"
@@ -364,9 +444,9 @@ pub(in crate::execution) fn order_report_task(
             )
             .await
             .context("Predict order report collection timed out")??;
-            Ok((client_id, venue_id, row, matches, clock.get_time_ns()))
+            Ok((client_id, venue_id, collection, clock.get_time_ns()))
         },
-        move |(client_id, venue_id, row, matches, observed)| {
+        move |(client_id, venue_id, collection, observed)| {
             anyhow::ensure!(
                 !cancellation.is_cancelled(),
                 "Predict single report generation stopped"
@@ -406,11 +486,11 @@ pub(in crate::execution) fn order_report_task(
             if facts.chain_recheck.contains_key(&venue_id) {
                 return Err(super::recovery::HistoryPending.into());
             }
-            let (report, fills) = prepare_target_report(
-                venue_id, &row, matches, &context, &hasher, &facts, observed,
-            )?;
+            let rest_id = collection.rest_id();
+            let (report, fills) =
+                collection.prepare(venue_id, &context, &hasher, &facts, observed)?;
             drop(facts);
-            orders::observe(&rest_ids, venue_id, &row.id);
+            orders::observe(&rest_ids, venue_id, &rest_id);
             drop(order);
             drop(cache);
             account_sync.confirm_report(&report);
@@ -575,7 +655,8 @@ impl PredictExecutionClient {
             let _query_guard = query_guard;
             let fork = evidence.lock().expect("fill evidence poisoned")
                 .chain_recheck.get(&venue_id).copied();
-            let collection = collect_target_order(&config, hash, history_mode, |row| {
+            let is_v2=evidence.lock().expect("fill evidence poisoned").v2_orders.contains(&venue_id);
+            let collection = collect_target_protocol(&config, hash, history_mode, is_v2, |row| {
                 anyhow::ensure!(
                     !cancellation.is_cancelled(),
                     "Predict order query generation stopped"
@@ -622,7 +703,9 @@ impl PredictExecutionClient {
                 return;
             }
             let report = (|| -> anyhow::Result<_> {
-                let (row, matches) = result.context("Predict targeted query timed out")??;
+                let collection = result.context("Predict targeted query timed out")??;
+                let rest_id=collection.rest_id();
+                let has_fills=collection.has_fills()?;
                 // Take the same Native order/evidence cutoff as the wallet consumer.
                 let sync = account_sync.state.lock().expect("account sync poisoned");
                 let current = orders
@@ -660,23 +743,15 @@ impl PredictExecutionClient {
                     InstrumentAny::BinaryOption(instrument),
                     use_gtd,
                 );
-                let (report, fills) = prepare_target_report(
-                    venue_id,
-                    &row,
-                    matches,
-                    &context,
-                    &hasher,
-                    &facts,
-                    clock.get_time_ns(),
-                )?;
-                orders::observe(&rest_ids, venue_id, &row.id);
+                let (report,fills)=collection.prepare(venue_id,&context,&hasher,&facts,clock.get_time_ns())?;
+                orders::observe(&rest_ids,venue_id,&rest_id);
                 if let Some(current_fork) = facts.chain_recheck.get(&venue_id)
                     && (fork.as_ref() != Some(current_fork) || history_mode == HistoryRead::IfFilled)
                 {
                     return Err(super::recovery::HistoryPending.into());
                 }
                 if fills.is_empty() {
-                    if recovery_read && Decimal::from_str_exact(&row.amount_filled)? > Decimal::ZERO {
+                    if recovery_read && has_fills {
                         return Err(super::recovery::HistoryPending.into());
                     }
                     emitter.try_send_execution_report(ExecutionReport::Order(Box::new(report.clone())))?;

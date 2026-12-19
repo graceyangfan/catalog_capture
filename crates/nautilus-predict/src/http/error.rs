@@ -128,6 +128,11 @@ fn decode_api_error(endpoint: &'static str, response: &HttpResponse) -> Option<E
         "bad_request"
         | "invalid_request"
         | "validation_error"
+        | "create_order_contract_insufficient_balance"
+        | "create_order_contract_insufficient_allowance"
+        | "create_order_insufficient_collateral_balance"
+        | "create_order_insufficient_collateral_allowance"
+        | "create_order_insufficient_shares_balance"
         | "create_order_contract_invalid_signature"
         | "create_order_expiry_too_soon"
         | "create_order_fill_or_kill_not_supported"
@@ -139,6 +144,19 @@ fn decode_api_error(endpoint: &'static str, response: &HttpResponse) -> Option<E
     };
     let reason = if wire.error == "create_order_contract_invalid_signature" {
         PredictApiErrorReason::InvalidSignature
+    } else if matches!(
+        wire.error,
+        "create_order_contract_insufficient_balance"
+            | "create_order_insufficient_collateral_balance"
+            | "create_order_insufficient_shares_balance"
+    ) {
+        PredictApiErrorReason::InsufficientBalance
+    } else if matches!(
+        wire.error,
+        "create_order_contract_insufficient_allowance"
+            | "create_order_insufficient_collateral_allowance"
+    ) {
+        PredictApiErrorReason::InsufficientAllowance
     } else if wire.error == "create_order_expiry_too_soon" {
         PredictApiErrorReason::ExpiryTooSoon
     } else if wire.error == "create_order_fill_or_kill_not_supported" {

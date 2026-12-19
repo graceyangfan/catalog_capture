@@ -95,6 +95,22 @@ impl PredictAuthSigner {
         })
     }
 
+    /// Creates a direct signer bound to an independently configured EOA.
+    ///
+    /// # Errors
+    /// Rejects invalid keys and address mismatches before any network request.
+    pub fn new_eoa(
+        private_key: SecretString,
+        environment: PredictEnvironment,
+        expected: Address,
+    ) -> Result<Self> {
+        let signer = Self::new(private_key, environment, None)?;
+        if expected.is_zero() || signer.owner_address() != expected {
+            return Err(Error::BadRequest("Predict EOA signer address mismatch"));
+        }
+        Ok(signer)
+    }
+
     /// Returns the owner wallet address derived from the signing key.
     #[must_use]
     pub fn owner_address(&self) -> Address {

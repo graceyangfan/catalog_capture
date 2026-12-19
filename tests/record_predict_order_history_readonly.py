@@ -22,7 +22,13 @@ def main():
         action="store_true",
         help="bounded maker/taker history and order-state survey; no order writes",
     )
+    parser.add_argument(
+        "--targets-file",
+        help="local JSON file containing [label, order hash] pairs for historical lookups",
+    )
     args = parser.parse_args()
+    if not args.survey and not (args.targets_file or os.getenv("PREDICT_HISTORY_READONLY_TARGETS")):
+        parser.error("provide --targets-file or PREDICT_HISTORY_READONLY_TARGETS for order lookup")
     target = (
         "mainnet_record_order_lifecycle_survey_readonly"
         if args.survey
@@ -48,6 +54,8 @@ def main():
         # if the selected Rust test is changed accidentally.
         relay = ReadOnlyRelay("https://unreachable.invalid", phase, output)
         env = os.environ.copy()
+        if args.targets_file:
+            env["PREDICT_HISTORY_READONLY_TARGETS"] = Path(args.targets_file).read_text()
         env.update(
             PREDICT_HISTORY_READONLY_HTTP_ORIGIN=f"http://127.0.0.1:{relay.server.server_port}",
             PREDICT_HISTORY_READONLY_FEEDBACK=str(feedback),

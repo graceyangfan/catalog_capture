@@ -54,6 +54,91 @@ where
 }
 
 impl PredictAuthenticatedHttpClient {
+    pub(crate) async fn collect_v2_open_orders(
+        &self,
+        first: u32,
+        max_pages: usize,
+    ) -> anyhow::Result<Vec<super::v2::PredictV2OrderState>> {
+        use super::{
+            account_models::PredictOrderStatus,
+            v2::{PredictV2OrderFilter, PredictV2OrdersQuery},
+        };
+        let rows = pages("V2 open order", max_pages, |after| async move {
+            Ok(self
+                .request_v2_orders(&PredictV2OrdersQuery {
+                    status: Some(PredictV2OrderFilter::Open),
+                    first: Some(first.min(150)),
+                    after: after.as_deref(),
+                    ..Default::default()
+                })
+                .await?)
+        })
+        .await?;
+        let mut hashes = HashSet::new();
+        anyhow::ensure!(
+            rows.iter()
+                .all(|row| row.status == PredictOrderStatus::Open && hashes.insert(row.hash)),
+            "Predict V2 OPEN pages contain a terminal order or duplicate hash"
+        );
+        Ok(rows)
+    }
+
+    pub(crate) async fn collect_v2_market_matches(
+        &self,
+        market_id: u64,
+        first: u32,
+        max_pages: usize,
+    ) -> anyhow::Result<Vec<super::v2::PredictV2Match>> {
+        pages("V2 market match", max_pages, |after| async move {
+            let page = self
+                .request_v2_matches(&PredictMatchesQuery {
+                    market_id: Some(market_id),
+                    first: Some(first.min(150)),
+                    after: after.as_deref(),
+                    ..Default::default()
+                })
+                .await?;
+            anyhow::ensure!(
+                page.data.iter().all(|row| row.market_id == market_id
+                    && std::iter::once(&row.taker)
+                        .chain(&row.makers)
+                        .any(|leg| leg.signer == self.account_address())),
+                "Predict V2 market history differs from requested account or market"
+            );
+            Ok(page)
+        })
+        .await
+    }
+
+    pub(crate) async fn collect_v2_order_matches(
+        &self,
+        market_id: u64,
+        order_hash: alloy_primitives::B256,
+        first: u32,
+        max_pages: usize,
+    ) -> anyhow::Result<Vec<super::v2::PredictV2Match>> {
+        pages("V2 match", max_pages, |after| async move {
+            let page = self
+                .request_v2_matches(&PredictMatchesQuery {
+                    order_hash: Some(order_hash),
+                    market_id: Some(market_id),
+                    first: Some(first.min(150)),
+                    after: after.as_deref(),
+                    ..Default::default()
+                })
+                .await?;
+            anyhow::ensure!(
+                page.data.iter().all(|row| row.market_id == market_id
+                    && std::iter::once(&row.taker)
+                        .chain(&row.makers)
+                        .any(|leg| leg.hash == order_hash && leg.signer == self.account_address())),
+                "Predict V2 match response differs from requested order"
+            );
+            Ok(page)
+        })
+        .await
+    }
+
     pub(crate) async fn collect_open_orders(
         &self,
         first: u32,

@@ -39,13 +39,11 @@ for the maintained timing rules.
 
 ## Evidence integrity
 
-Sanitized regression inputs are indexed by
-[evidence_manifest.json](../../crates/nautilus-predict/tests/fixtures/evidence_manifest.json).
-Keep original primary fixtures immutable. Synthetic schedules and locally rebound
-identity/time are derived replay, even when economics come from real fills.
-Historical captures apply to their recorded revision and do not validate a newer
-binary. Local operational captures belong in ignored `data/` and can be removed
-without deleting versioned regression fixtures.
+The [manifest](../../crates/nautilus-predict/tests/fixtures/evidence_manifest.json)
+tracks existing inputs. Keep historical primary fixtures immutable. Derived
+replays can still identify a session. Keep all new recordings and transformations
+outside Git and follow the [synthetic fixture policy](../../crates/nautilus-predict/tests/fixtures/private_api/README.md).
+Historical captures only describe the revision observed.
 
 ## Measurement requirements
 

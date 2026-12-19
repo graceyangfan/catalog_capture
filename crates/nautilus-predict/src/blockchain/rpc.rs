@@ -67,6 +67,54 @@ pub struct PredictChainClient {
 }
 
 impl PredictChainClient {
+    /// Reads USDT balance and V2 Exchange allowance in wei at one canonical block.
+    /// This does not deduct open-order reservations or grant approval.
+    ///
+    /// # Errors
+    /// Fails on an invalid account, wrong chain, RPC error or block replacement.
+    pub async fn request_v2_buy_collateral(
+        &self,
+        account: Address,
+    ) -> anyhow::Result<(U256, U256)> {
+        anyhow::ensure!(
+            !account.is_zero(),
+            "Predict collateral account cannot be zero"
+        );
+        tokio::time::timeout(
+            std::time::Duration::from_secs(self.config.timeout_secs),
+            async {
+                let block = self.read_block().await?;
+                let number = quantity(&block.number)?;
+                let token = collateral_contract(self.environment());
+                let spender = crate::signing::v2::exchange_contract(self.environment());
+                let values = tokio::try_join!(
+                    self.call(token, balanceOf_0Call { owner: account }, block.hash),
+                    self.call(
+                        token,
+                        allowanceCall {
+                            owner: account,
+                            spender
+                        },
+                        block.hash
+                    )
+                )?;
+                let current: Block = self
+                    .request(
+                        "eth_getBlockByNumber",
+                        json!([format!("0x{number:x}"), false]),
+                    )
+                    .await?;
+                anyhow::ensure!(
+                    current.hash == block.hash && quantity(&current.number)? == number,
+                    PredictBlockChanged
+                );
+                Ok(values)
+            },
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("Predict V2 collateral lookup timed out"))?
+    }
+
     /// Reads balance, selected exchange allowance and nonce at one block hash.
     /// Other allowance entries remain zero (unqueried); the full diagnostic queries all four.
     /// This never approves tokens or submits a transaction.

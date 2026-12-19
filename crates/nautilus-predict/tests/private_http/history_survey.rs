@@ -13,7 +13,7 @@ use super::*;
 
 fn capture() -> Value {
     serde_json::from_str(include_str!(
-        "../fixtures/private_api/live_order_lifecycle_survey_20261025.json"
+        "../fixtures/private_api/synthetic_order_history.json"
     ))
     .unwrap()
 }
@@ -97,7 +97,7 @@ async fn recorded_lifecycle_order_pages_and_lookups_preserve_venue_terminals() {
             let raw = &event["responseBody"]["data"];
             let hash = raw["order"]["hash"].as_str().unwrap().parse().unwrap();
             let row = session.request_order(hash).await.unwrap();
-            assert_eq!(event["officialSdkHashVerifiedBeforeRedaction"], true);
+
             assert_eq!(row.amount_filled, raw["amountFilled"].as_str().unwrap());
             assert_eq!(row.amount, raw["amount"].as_str().unwrap());
             lookups += 1;

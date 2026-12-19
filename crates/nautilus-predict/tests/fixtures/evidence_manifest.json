@@ -27,6 +27,12 @@
       "sha256": "74f54b2787bb8de905bffca2db6c7241c07ad53a60a75fad891a428365ca0f01"
     },
     {
+      "path": "test_data/public_trades.json",
+      "tier": "primary_capture",
+      "bytes": 1712,
+      "sha256": "4d3e11b6c7234c45ec72dc0fbedd4ea6add829958fe6698591f73bc18fb33964"
+    },
+    {
       "path": "tests/fixtures/auth_vectors.json",
       "tier": "reference",
       "bytes": 6123,
@@ -105,28 +111,10 @@
       "sha256": "1314b5caaaa0ac881eeb5581ac3972af345b5eb31aa80027da408f343640623a"
     },
     {
-      "path": "tests/fixtures/private_api/automatic_reconnect_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 5096,
-      "sha256": "243b9bb5f8e143ae2919b0e0dcb5071e31e498fe09dae9b2860d522ee47cae18"
-    },
-    {
       "path": "tests/fixtures/private_api/balance.json",
       "tier": "reference",
       "bytes": 201,
       "sha256": "d46b7a4a46fa79304337345908a81f0f7da18e963a2c12a64c319a9a608846a2"
-    },
-    {
-      "path": "tests/fixtures/private_api/batch_api_mapping_audit_20261016.json",
-      "tier": "derived",
-      "bytes": 1458,
-      "sha256": "d94fb5687b03a5003632a34db77dd1715fc9e73a9d2e2d9aa94399c76e0166e4"
-    },
-    {
-      "path": "tests/fixtures/private_api/batch_live_validation_20261016.json",
-      "tier": "derived",
-      "bytes": 9683,
-      "sha256": "2e30b793a12470d2c6c1b42ca74c36254c08aa0f42032f705a57494fdd6cac71"
     },
     {
       "path": "tests/fixtures/private_api/batch_native_replay_20261016.json",
@@ -147,12 +135,6 @@
       "sha256": "4a892fd33ec6631cd7d76e19e4b848977644ce92bc656b2f94c52ad97850ffeb"
     },
     {
-      "path": "tests/fixtures/private_api/cold_start_nonempty_validation_20261016.json",
-      "tier": "derived",
-      "bytes": 11267,
-      "sha256": "87d680e0291cc8110f95d113c5e8301b97ac95ca00f3d9e497f3b76de29fbbee"
-    },
-    {
       "path": "tests/fixtures/private_api/cold_start_readonly_20261016T132812Z.json",
       "tier": "primary_capture",
       "bytes": 48068,
@@ -171,12 +153,6 @@
       "sha256": "1065bc1720b3c0908ec70970a341b71be860d9793c6d5c784fedbb5f6da3005b"
     },
     {
-      "path": "tests/fixtures/private_api/command_alignment_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 6993,
-      "sha256": "381b036dd8becaa5a4645287274d086a7f03533440b50f399a3867180b2f404a"
-    },
-    {
       "path": "tests/fixtures/private_api/command_gap_rejections_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 5595,
@@ -189,22 +165,10 @@
       "sha256": "6336d1ad1a40ba02f71f499921a7d6e46733e3446ff09061572d5d7846f618a4"
     },
     {
-      "path": "tests/fixtures/private_api/concurrent_native_reconciliation_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 8092,
-      "sha256": "06bcb0a6d3f9bdf8b424a36ff2e92703e85e1b4d7c85d42d23d7685fe214b2f7"
-    },
-    {
       "path": "tests/fixtures/private_api/concurrent_partial_buy_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 346834,
       "sha256": "aa399037adb7a3796fec00894965d6b8f85289035d5216ab0b533fec5e600d4a"
-    },
-    {
-      "path": "tests/fixtures/private_api/concurrent_partial_buy_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 8218,
-      "sha256": "7adeb73258f3c20846a37ab23c35fa0359c0421853063691addde7dbde18e8a5"
     },
     {
       "path": "tests/fixtures/private_api/concurrent_strategy_exit_synthetic_20261016.json",
@@ -213,22 +177,10 @@
       "sha256": "c625bd1aff46799d7907125ae67f702ee573ba3d5b78aa4f8f2f774ae6a9029b"
     },
     {
-      "path": "tests/fixtures/private_api/concurrent_strategy_exit_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 6189,
-      "sha256": "626a40cedfb03dcb8266ab1da75ecf088af52b0df3282d4cd8250a83625e45c5"
-    },
-    {
       "path": "tests/fixtures/private_api/continuous_host_recorded_lifecycle_20261017.json",
       "tier": "synthetic",
       "bytes": 44557,
       "sha256": "e7b8ff2fafedb4166e6ff655aa7bebd24afc06f29764caa917683c3808a062ef"
-    },
-    {
-      "path": "tests/fixtures/private_api/continuous_host_validation_20261017.json",
-      "tier": "synthetic",
-      "bytes": 5996,
-      "sha256": "ba2ab591ee313fea2d918758c102552172abc4c17492228ffdfb62228e8681ee"
     },
     {
       "path": "tests/fixtures/private_api/current_inventory_history_scope_native_derived_20261017.json",
@@ -237,22 +189,10 @@
       "sha256": "70947e355f797721eb45248f2fb853bafc88edc49d92049d3efeda47e34d258c"
     },
     {
-      "path": "tests/fixtures/private_api/current_inventory_scope_validation_20261017.json",
-      "tier": "derived",
-      "bytes": 1549,
-      "sha256": "e8bf97f440007c3b0c044817e15419b8f8d84c5cf77416c137e76f16708dc07f"
-    },
-    {
       "path": "tests/fixtures/private_api/different_price_partial_share_fees_native_synthetic_20261017_v2.json",
       "tier": "synthetic",
       "bytes": 147002,
       "sha256": "6a6c7313c34c7e512d8595d68d079d6cbea5d2642fa1e7ea76db84d8571fc850"
-    },
-    {
-      "path": "tests/fixtures/private_api/dynamic_quote_lifecycle_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 69123,
-      "sha256": "2457f650c68b3a19060639b40ee1fbc8b7aa98f374b180c28b7d99957742f829"
     },
     {
       "path": "tests/fixtures/private_api/dynamic_quotes_strategy_rollover_synthetic_20261016.json",
@@ -265,12 +205,6 @@
       "tier": "synthetic",
       "bytes": 36541,
       "sha256": "6adc4d1f944de7ba54711d55197158e5ca16ae5a65880b03f6ae9bab71dd58b0"
-    },
-    {
-      "path": "tests/fixtures/private_api/early_cancel_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 115434,
-      "sha256": "47c66ec2885e96bb339a17fd8c462c013651a40e80a44634ebcf143b76706a4c"
     },
     {
       "path": "tests/fixtures/private_api/exit_market_observation_20261015T115337Z_435885/analysis.json",
@@ -633,12 +567,6 @@
       "sha256": "f13d14554040af284dfa40db47703754df0af5ab578c170bbe4fc57639ae01b7"
     },
     {
-      "path": "tests/fixtures/private_api/exit_only_live_validation_20261017.json",
-      "tier": "review",
-      "bytes": 2411,
-      "sha256": "4d1647defa641bdb507150716d7bbfe7ce67f0236fcda5d59d5038ff766deb57"
-    },
-    {
       "path": "tests/fixtures/private_api/exit_only_restart_20261017T052850Z/after.json",
       "tier": "primary_capture",
       "bytes": 4719,
@@ -669,12 +597,6 @@
       "sha256": "a9db153c668f5cbba3dabc9dbd764d49c28e01806eef41648230214aafda40e9"
     },
     {
-      "path": "tests/fixtures/private_api/exit_only_restart_20261017T052850Z/previous_manifest.json",
-      "tier": "primary_capture",
-      "bytes": 5824,
-      "sha256": "de6a91db57944e8c61d3b18bdbd28a4377b56a3601da7d169f46c72685990758"
-    },
-    {
       "path": "tests/fixtures/private_api/exit_only_restart_20261017T052850Z_independent/calibration.json",
       "tier": "primary_capture",
       "bytes": 100388,
@@ -699,12 +621,6 @@
       "sha256": "cb7b045b76002d10181635abf5187c0730ed305f7876641f909425f05dd3e413"
     },
     {
-      "path": "tests/fixtures/private_api/exit_only_restart_20261017T053156Z/finished_manifest.json",
-      "tier": "primary_capture",
-      "bytes": 5879,
-      "sha256": "26307bbc21f0a6bf7f6cc165cd115926afa8ced28afc63abdda56bc57ae51ca1"
-    },
-    {
       "path": "tests/fixtures/private_api/exit_only_restart_20261017T053156Z/http_responses.json",
       "tier": "synthetic",
       "bytes": 116102,
@@ -723,12 +639,6 @@
       "sha256": "311ce0dc8f8db1ae99373e358c7573a6dd32347c0cb8ce7ebbc618981bc58ab1"
     },
     {
-      "path": "tests/fixtures/private_api/exit_only_restart_20261017T053156Z/previous_manifest.json",
-      "tier": "primary_capture",
-      "bytes": 5852,
-      "sha256": "06bbb75c6085130d5bacc73502060854f175fc9eed69d2a4a99d268cfbcff182"
-    },
-    {
       "path": "tests/fixtures/private_api/exit_only_restart_20261017T053156Z_independent/calibration.json",
       "tier": "primary_capture",
       "bytes": 106375,
@@ -741,12 +651,6 @@
       "sha256": "690c50329e23508c07b72f42b89d992faddd79d5619baad9f94f18c1bc3b6242"
     },
     {
-      "path": "tests/fixtures/private_api/exit_stage_validation_20261015.json",
-      "tier": "synthetic",
-      "bytes": 2081,
-      "sha256": "66bd1e484623f1cf66f471ab3b5b60efdd25b0b732d5092f710726f449ecd373"
-    },
-    {
       "path": "tests/fixtures/private_api/exit_strategy_synthetic_20261015.json",
       "tier": "synthetic",
       "bytes": 65669,
@@ -757,12 +661,6 @@
       "tier": "synthetic",
       "bytes": 3379,
       "sha256": "fce1610e33613d92a46d3bd3b637019ae33f6107e6088399d77992d61f85a08f"
-    },
-    {
-      "path": "tests/fixtures/private_api/fill_callback_flow_validation_20261017.json",
-      "tier": "derived",
-      "bytes": 582,
-      "sha256": "2ac8a96e38380edbcde246c855777d799f665c0197014c082c6cb87547c8acc6"
     },
     {
       "path": "tests/fixtures/private_api/fill_preflight_readonly_20261017T041816Z_65566.json",
@@ -795,12 +693,6 @@
       "sha256": "8973f8c6d0cb5a13806572f86463962e69b8829e1a43f51aeb03f3a37e5c24b2"
     },
     {
-      "path": "tests/fixtures/private_api/fill_preflight_validation_20261017.json",
-      "tier": "derived",
-      "bytes": 3605,
-      "sha256": "4bf71a64322cafd2a54875cfd8028e65c1b424b46e88e7d2c53e7cf468e77308"
-    },
-    {
       "path": "tests/fixtures/private_api/fill_roundtrip_readonly_scan_20261016.json",
       "tier": "primary_capture",
       "bytes": 156285,
@@ -825,12 +717,6 @@
       "sha256": "85bd2bf8caf54576801d995e9dff8c6aee6dcf65c4d1b199a049c728903ddc66"
     },
     {
-      "path": "tests/fixtures/private_api/host_account_scope_validation_20261016.json",
-      "tier": "derived",
-      "bytes": 2798,
-      "sha256": "212c301af7a0bbd416e43bc9cab74202710714658df56961f3ff2391b34fc82c"
-    },
-    {
       "path": "tests/fixtures/private_api/host_account_scope_with_orders_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 21140,
@@ -849,28 +735,10 @@
       "sha256": "b378a7e915347c939cf011526b02e0c0b8d9f1bc1fb5d726e7f9ff6d19b9436f"
     },
     {
-      "path": "tests/fixtures/private_api/http_batch_validation_20261017.json",
-      "tier": "derived",
-      "bytes": 9780,
-      "sha256": "85440b2b085483e40ad32e08bc9cf7d1b88efda09c8954b7051e647abc91ba00"
-    },
-    {
-      "path": "tests/fixtures/private_api/jwt_readonly_recovery_validation_20261017.json",
-      "tier": "review",
-      "bytes": 7932,
-      "sha256": "b5d8e39c6cc51a1aea34a9ade9fda4bed403bad416eec1f131ef4332c8650a53"
-    },
-    {
       "path": "tests/fixtures/private_api/jwt_timing_readonly_20261017T042433Z.json",
       "tier": "reference",
       "bytes": 482,
       "sha256": "cdf0ff430f8296b9e5d954af9303b4d0c3addfb68cac2b9efe6427e5640d5a07"
-    },
-    {
-      "path": "tests/fixtures/private_api/live_chain_atomic_rounding_20261025.json",
-      "tier": "primary_capture",
-      "bytes": 131819,
-      "sha256": "3dc73f197f79ab09ec4afc1292f88f5fa635ad7a75f5b547926e2bc5b80dd150"
     },
     {
       "path": "tests/fixtures/private_api/live_crate_signed_parameter_rejections_20261025.json",
@@ -1035,12 +903,6 @@
       "sha256": "63d579ae10aae7ec9d9e71cc1d454714040cc709ae178bad29a5ef57454860da"
     },
     {
-      "path": "tests/fixtures/private_api/live_market_history_readonly_20261025.json",
-      "tier": "primary_capture",
-      "bytes": 20901,
-      "sha256": "eec4f4efa78f33164f5d9145408b3c176c88397f616d3f83bfba7e368ac41e88"
-    },
-    {
       "path": "tests/fixtures/private_api/live_native_zero_fill_20261025/limit/http_responses.json",
       "tier": "synthetic",
       "bytes": 6564,
@@ -1105,12 +967,6 @@
       "tier": "derived",
       "bytes": 3057,
       "sha256": "2bf8f42fed7690d67d0649fe03593cc121f494bc482f72b1cf928eb8b60967e0"
-    },
-    {
-      "path": "tests/fixtures/private_api/live_order_lifecycle_survey_20261025.json",
-      "tier": "primary_capture",
-      "bytes": 423398,
-      "sha256": "d3c623efde9498ca7f4e6c6d88d96ee8fd693f8892f6adc573a15a1017ce1be5"
     },
     {
       "path": "tests/fixtures/private_api/live_readonly_resources_20261017T100325Z/query_commands_readonly_20261017T100503Z_11303.json",
@@ -1773,12 +1629,6 @@
       "sha256": "39b25ec00129218913ec85ec5251230694003678611e5006bbaa586f864c2146"
     },
     {
-      "path": "tests/fixtures/private_api/maker_matrix_validation_20261015.json",
-      "tier": "review",
-      "bytes": 922,
-      "sha256": "deb3004073aebe52f99beb7b5d3cb9ece9b3aef8bee5e98553277a2f45eb870f"
-    },
-    {
       "path": "tests/fixtures/private_api/maker_post_only_stp_cancel_20261024.json",
       "tier": "primary_capture",
       "bytes": 2074,
@@ -1789,12 +1639,6 @@
       "tier": "primary_capture",
       "bytes": 306,
       "sha256": "417726c2efb899eae87cad1fdff3f1872ac360b60b5a5648aba328997ec2cb9f"
-    },
-    {
-      "path": "tests/fixtures/private_api/maker_validation_20261015.json",
-      "tier": "derived",
-      "bytes": 971,
-      "sha256": "e5cb5c3c2b7e13f2a104521a7606515ed11f19d5ba75010e5d394df446e3028e"
     },
     {
       "path": "tests/fixtures/private_api/market_final_read_only_check_20261015.json",
@@ -1839,12 +1683,6 @@
       "sha256": "6e2e09d121ce909c9f364e73fd9b3a886b969bca0e804389fa4020cf551c60f2"
     },
     {
-      "path": "tests/fixtures/private_api/market_stage_validation_20261015.json",
-      "tier": "derived",
-      "bytes": 1982,
-      "sha256": "e211878bbe7c5b11b4551fb45371f42bbe5ea84916efdefabaca1d1e21234af3"
-    },
-    {
       "path": "tests/fixtures/private_api/matches.json",
       "tier": "reference",
       "bytes": 12105,
@@ -1861,12 +1699,6 @@
       "tier": "synthetic",
       "bytes": 76989,
       "sha256": "dde193e0f1ad61bb2430925960aec3d0ed04b6515ae2edd6d98f4b39c677fd99"
-    },
-    {
-      "path": "tests/fixtures/private_api/matches_gap_validation_20261015.json",
-      "tier": "synthetic",
-      "bytes": 3453,
-      "sha256": "be10e16b35fbe43b2953d347b23bad663fd94a1227e5b8172fa586eb40493d57"
     },
     {
       "path": "tests/fixtures/private_api/multi_admission_exit_replay_synthetic_20261016.json",
@@ -1887,12 +1719,6 @@
       "sha256": "f3307e7d1af01b4731bae0c20cb5635f2f09209aa6ebcc7cc083fcde97744678"
     },
     {
-      "path": "tests/fixtures/private_api/multi_submission_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 7594,
-      "sha256": "f7e16c82b00ea993d827464ba1b51386918186b3a8ba5d895291ebb0bcd72379"
-    },
-    {
       "path": "tests/fixtures/private_api/native_account_exits_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 222299,
@@ -1903,12 +1729,6 @@
       "tier": "synthetic",
       "bytes": 164168,
       "sha256": "9d15bf163a2e0178eda640f8da254cfa69b13a015b52110982a33bfc3901bb41"
-    },
-    {
-      "path": "tests/fixtures/private_api/native_account_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 3917,
-      "sha256": "e0aef3a1415fd282b25e899385a815fec62cfac0720b3da56bc86bb2db3c428d"
     },
     {
       "path": "tests/fixtures/private_api/native_cache_retirement_derived_20261017.json",
@@ -1923,34 +1743,16 @@
       "sha256": "62b985d296539a4c78a07ae59625f3b2da7f609a4940d415cf20ffa9070844a7"
     },
     {
-      "path": "tests/fixtures/private_api/native_close_boundaries_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 67069,
-      "sha256": "6e93e888ac29f780197e6a354682a15d39aa094cbfd455726ebd77f4a9b7ab1f"
-    },
-    {
       "path": "tests/fixtures/private_api/native_close_fee_cycle_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 90676,
       "sha256": "6b5ffc3946f1a2bb33a33e12d2791398f1a918841c5ca9e1a059ff3d2437b56e"
     },
     {
-      "path": "tests/fixtures/private_api/native_close_fee_cycle_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 10932,
-      "sha256": "1cd87a8568e589461ad8c5f452bef60c95e2047aeb4042b83b623c61a244a00f"
-    },
-    {
       "path": "tests/fixtures/private_api/native_exec_tester_profile_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 76087,
       "sha256": "2fab542478681827cf171e63f7fbbf5ac4c5e9e89f7952807dea9941b5b56b86"
-    },
-    {
-      "path": "tests/fixtures/private_api/native_exec_tester_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 119306,
-      "sha256": "13c9fd7e44d20a8296d3c92b384fcce131c81686a8b66ed08a11ede5561431e5"
     },
     {
       "path": "tests/fixtures/private_api/native_fee_path_model_synthetic_20261017.json",
@@ -1963,12 +1765,6 @@
       "tier": "primary_capture",
       "bytes": 14490,
       "sha256": "fc145a5b4548a809a4f8183662dee4a022ebf8f738a9577bb2a4e929bc4e65d3"
-    },
-    {
-      "path": "tests/fixtures/private_api/native_market_filled_atomic_remainder_20261025.json",
-      "tier": "reference",
-      "bytes": 6210,
-      "sha256": "49793e2bbdc8b4689b3a578953c07bc8fdc0822c9fb0efb8083102fb1e6e05af"
     },
     {
       "path": "tests/fixtures/private_api/native_market_no_match_20261024.json",
@@ -2049,58 +1845,16 @@
       "sha256": "c0bb95a13106f97f05107e3e0d7e7a58423f50bdb1d2af7fdf07dec29bdd0ea4"
     },
     {
-      "path": "tests/fixtures/private_api/native_quantity_commission_residual_validation_20261017.json",
-      "tier": "derived",
-      "bytes": 6177,
-      "sha256": "5964d083b2b6089565a166bd6410ebeb2b144d40feaeeca31841b5fd965ede2a"
-    },
-    {
-      "path": "tests/fixtures/private_api/native_quantity_commission_review_validation_20261017.json",
-      "tier": "review",
-      "bytes": 10013,
-      "sha256": "cba6066bd3b5cf7da9733a4b68700e5591a0e06fb7139fe0dde54e22580def60"
-    },
-    {
-      "path": "tests/fixtures/private_api/native_quantity_commission_validation_20261017.json",
-      "tier": "review",
-      "bytes": 4826,
-      "sha256": "af92a66b6e2c613e738de00895197e468d13638433c30dd0b1e5751166ba02b0"
-    },
-    {
       "path": "tests/fixtures/private_api/native_quotes_shared_exit_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 49802,
       "sha256": "0efca98097bc89811f52c219919fd5eac62fa9c25e9ed63c7042f7da49af2ad7"
     },
     {
-      "path": "tests/fixtures/private_api/native_quotes_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 68239,
-      "sha256": "561082097a1d30925a6846bf06d17e6cddf1ca5110edce6f7fa3ba2520fa23e1"
-    },
-    {
       "path": "tests/fixtures/private_api/native_reconciliation_live_node_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 106485,
       "sha256": "bc5bdcaa2ac27d65ebde7b70190574380402f89c852597b0524738f9d5836d57"
-    },
-    {
-      "path": "tests/fixtures/private_api/native_reconciliation_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 3810,
-      "sha256": "a5699d8a92ec6b699385c0274ab91a021cfe30b04e3d860035ac65481d0b5762"
-    },
-    {
-      "path": "tests/fixtures/private_api/native_restart_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 5789,
-      "sha256": "b7f3cf7c1d2be53e62cf2a7416a9026748a59f642330374417aa13c4465f91d5"
-    },
-    {
-      "path": "tests/fixtures/private_api/native_session_validation_20261017.json",
-      "tier": "review",
-      "bytes": 7689,
-      "sha256": "bd422ea03f5802d38df5d3ed2c529a3fe4269fbff0997012a24647617b6fab33"
     },
     {
       "path": "tests/fixtures/private_api/native_startup_readonly_20261016T130830Z_31130.json",
@@ -2163,12 +1917,6 @@
       "sha256": "c27870c3571332926d195c62a2b09087ad7a95e56d686bfac966c3a9653d2db6"
     },
     {
-      "path": "tests/fixtures/private_api/private_fill_evidence_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 69419,
-      "sha256": "152232bca8646e66eb91bd27a49818726c0bbe031f2adee5e8b611aa3bc24489"
-    },
-    {
       "path": "tests/fixtures/private_api/private_fill_native_livenode_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 50391,
@@ -2187,30 +1935,6 @@
       "sha256": "4fc1c1109cc78679777fab7d8ec32c3e4ce123dd647ccfcd2d29a84eb43091e9"
     },
     {
-      "path": "tests/fixtures/private_api/quantity_commission_architecture_audit_20261017.json",
-      "tier": "synthetic",
-      "bytes": 1224,
-      "sha256": "3010800087225fdcf37076a9dab114a3f11a64f8662515b0e086822575ede9c5"
-    },
-    {
-      "path": "tests/fixtures/private_api/quantity_commission_architecture_audit_fixed_20261017.json",
-      "tier": "synthetic",
-      "bytes": 1222,
-      "sha256": "63f86a57ee3b0730ad3cfae1f303f71986ab05308af4ac3c60025cf47b2c4f04"
-    },
-    {
-      "path": "tests/fixtures/private_api/quantity_commission_architecture_audit_validation_20261017.json",
-      "tier": "review",
-      "bytes": 1358,
-      "sha256": "7f581c5fdd8d1928c272e42f8884abd6c7cae1baeaf13b14c8f5a9ae630e4591"
-    },
-    {
-      "path": "tests/fixtures/private_api/quantity_commission_base_convention_validation_20261017.json",
-      "tier": "derived",
-      "bytes": 9652,
-      "sha256": "eed72b3f5b243c9d057bee9201b555b8ef5d4e7f6b088a9ccf389b8a9fe1db25"
-    },
-    {
       "path": "tests/fixtures/private_api/quantity_commission_base_parity_audit_20261017.json",
       "tier": "synthetic",
       "bytes": 1180,
@@ -2227,30 +1951,6 @@
       "tier": "synthetic",
       "bytes": 63072,
       "sha256": "fd24a537821336cbbb6b4656691d94dea4201d302e3d48a5ed9e8a287ae05e59"
-    },
-    {
-      "path": "tests/fixtures/private_api/quantity_commission_core_review_validation_20261017.json",
-      "tier": "synthetic",
-      "bytes": 9187,
-      "sha256": "942e0ee32dd472b34c1eb3144a5636a73a79601b1b4ea0c7506570a37b50028c"
-    },
-    {
-      "path": "tests/fixtures/private_api/quantity_commission_minimal_surface_audit_20261017.json",
-      "tier": "synthetic",
-      "bytes": 1236,
-      "sha256": "86c9d0bfb4b41132dab546373e3fc98292085adf07130e9203a76c52ccf69429"
-    },
-    {
-      "path": "tests/fixtures/private_api/quantity_commission_minimal_upstream_validation_20261017.json",
-      "tier": "review",
-      "bytes": 7364,
-      "sha256": "81f84d5b90c73e0c7ad414aefc96c48b66bacc7ff9250a1de239077a79850058"
-    },
-    {
-      "path": "tests/fixtures/private_api/quantity_commission_replay_fix_validation_20261017.json",
-      "tier": "synthetic",
-      "bytes": 5085,
-      "sha256": "a5fe3fbfb881812089bff72c9493379d678754e453c8375c7ebf28fb24ad2667"
     },
     {
       "path": "tests/fixtures/private_api/quantity_fee_account_precision_research_20261017.json",
@@ -2295,28 +1995,10 @@
       "sha256": "7668cca8e99166be973a6197f10bcf500167522dde3a10096bb7f360f34b7ddd"
     },
     {
-      "path": "tests/fixtures/private_api/query_commands_redaction_audit_20261016.json",
-      "tier": "review",
-      "bytes": 1504,
-      "sha256": "1306c5d626477089041b20b1872c61a962acbd92ce894ab94cc78dc3718d114a"
-    },
-    {
-      "path": "tests/fixtures/private_api/query_commands_validation_20261016.json",
-      "tier": "review",
-      "bytes": 6502,
-      "sha256": "3fb56d24772afd6a039844d6bd7528b7e259e9282cb7d9f5a6dd72940e52f2eb"
-    },
-    {
       "path": "tests/fixtures/private_api/query_recovery_synthetic_20261015.json",
       "tier": "synthetic",
       "bytes": 26458,
       "sha256": "67dde3b0643881ee3c816dfbae40e1df09b17b91e3c0647f1281b8327312bf5a"
-    },
-    {
-      "path": "tests/fixtures/private_api/query_recovery_validation_20261015.json",
-      "tier": "synthetic",
-      "bytes": 2010,
-      "sha256": "0c1fb0843e9c917a1459b1dd845ecaa6f4bdea1c4ef505f6c5f308318ca3adf7"
     },
     {
       "path": "tests/fixtures/private_api/quiet_resting_preflight.json",
@@ -2373,40 +2055,10 @@
       "sha256": "f090402d3faaa97d8d5d491299781b4342f077d9ebecda3e1a2a26adf617fda0"
     },
     {
-      "path": "tests/fixtures/private_api/reconciliation_readiness_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 3055,
-      "sha256": "8cfe051cad6803d8ad196d2c4caa768e5c1f54cc4fa642e6c61863fbc884be6f"
-    },
-    {
       "path": "tests/fixtures/private_api/reconciliation_ready_live_node_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 49831,
       "sha256": "dd0d84474487786cfaf953525e41a551359f38c210495dd3534c34f031866cba"
-    },
-    {
-      "path": "tests/fixtures/private_api/recorded_flow_startup_validation_20261016.json",
-      "tier": "derived",
-      "bytes": 11289,
-      "sha256": "0a54a0b212d127d5e8012fd356d3a892ac945d7d2dc7107a24f0d14e6b6a13e3"
-    },
-    {
-      "path": "tests/fixtures/private_api/recorded_lifecycle_fee_profit_audit_20261017.json",
-      "tier": "synthetic",
-      "bytes": 44274,
-      "sha256": "4c653104d61a477cf4fa635a0dd447a15f71f59e26a2abf4099d002184f21167"
-    },
-    {
-      "path": "tests/fixtures/private_api/recorded_lifecycle_fee_profit_validation_20261017.json",
-      "tier": "derived",
-      "bytes": 5251,
-      "sha256": "b3da4fc3c9467cdce5990cd37d32189b22f8b967ab032beaa12ea901ec37e49f"
-    },
-    {
-      "path": "tests/fixtures/private_api/sdk_audit_open_orders_check_20261015.json",
-      "tier": "review",
-      "bytes": 237,
-      "sha256": "fabf29812305ab574cd87b5ad316bc61824b75a35bca7d6ab64ec37360dbcf8a"
     },
     {
       "path": "tests/fixtures/private_api/session_readonly_20261017T044945Z_68737.json",
@@ -2451,22 +2103,10 @@
       "sha256": "6da6caafca0c82d6409812c4811886df596b4569d1bc9b9cda9e7334de1f9105"
     },
     {
-      "path": "tests/fixtures/private_api/snapshot_modify_cancel_replace_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 42324,
-      "sha256": "b0fc09c5dbec773713fbf91854dde274443045f33289b4ed927e4a5f8db99d6e"
-    },
-    {
       "path": "tests/fixtures/private_api/snapshot_multi_native_reservations_synthetic_20261016.json",
       "tier": "synthetic",
       "bytes": 33998,
       "sha256": "0d7e5c788170319a48d859deab283f036a69a3944f7c3fc48fec06649e9033b2"
-    },
-    {
-      "path": "tests/fixtures/private_api/snapshot_multi_reservations_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 42294,
-      "sha256": "efd6083d49e56e624560de5be8f311104c2622f30a1846f917e72770e77d6de6"
     },
     {
       "path": "tests/fixtures/private_api/snapshot_strategy_account_feedback_synthetic_20261016.json",
@@ -2475,34 +2115,16 @@
       "sha256": "1a3a69050eed5916eed0b36c7835e6161581fdc835eb37c2852bd22d1f1e1331"
     },
     {
-      "path": "tests/fixtures/private_api/snapshot_strategy_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 5059,
-      "sha256": "372ae914f0d14f175887bf2999e0b26bfabdd166684f9c0ceeaf5f63e38f5850"
-    },
-    {
       "path": "tests/fixtures/private_api/startup_callback_gate_native_derived_20261017.json",
       "tier": "derived",
       "bytes": 53521,
       "sha256": "29769ac5a83b8296924e4509b1c7308bedf69f5fa79fa16753331d0f924dd81c"
     },
     {
-      "path": "tests/fixtures/private_api/startup_partial_fill_validation_20261017.json",
-      "tier": "derived",
-      "bytes": 1155,
-      "sha256": "673b199aafe5a1dc2796807f1d6779baab94d506339183bb8a84cd1198c71413"
-    },
-    {
       "path": "tests/fixtures/private_api/startup_readonly_20261016_v1/calibration.json",
       "tier": "reference",
       "bytes": 77650,
       "sha256": "0b14ddd75f83d06871a2fc71751dc41351379984fa6ee19046ed725c92b4577e"
-    },
-    {
-      "path": "tests/fixtures/private_api/strategy_command_validation_20261015.json",
-      "tier": "synthetic",
-      "bytes": 1923,
-      "sha256": "057da10a4e1f96d9cf162e77036b99caf79095c56eb97decb72b3fda059b5e51"
     },
     {
       "path": "tests/fixtures/private_api/strategy_commands_synthetic_20261015.json",
@@ -2517,10 +2139,34 @@
       "sha256": "59a0b52682189090b57e667f005c9761d9d20d82cdbcbbbdac882d1271e88c8c"
     },
     {
+      "path": "tests/fixtures/private_api/synthetic_atomic_remainder.json",
+      "tier": "synthetic",
+      "bytes": 2872,
+      "sha256": "c71e5a90effc28f4135817b81eefed1555b510a0c662c8a3a36099d26bf03e75"
+    },
+    {
       "path": "tests/fixtures/private_api/synthetic_buy_receipt.json",
       "tier": "synthetic",
       "bytes": 4526,
       "sha256": "009fca6c6e522ca6bf5a920b3f19d6ffa9d8e81d1440ce44eb76365d8d48f930"
+    },
+    {
+      "path": "tests/fixtures/private_api/synthetic_chain_rounding.json",
+      "tier": "synthetic",
+      "bytes": 13179,
+      "sha256": "902cd09055bcbb344ec9061e2d4bbcefb223fdebc2bdfd8a412d5663ccf1e38e"
+    },
+    {
+      "path": "tests/fixtures/private_api/synthetic_market_history.json",
+      "tier": "synthetic",
+      "bytes": 11363,
+      "sha256": "dd7867ef0df000fd1deff8c7b468bc6dc477ad9b4fd391b19af6f97d988d340c"
+    },
+    {
+      "path": "tests/fixtures/private_api/synthetic_order_history.json",
+      "tier": "synthetic",
+      "bytes": 124333,
+      "sha256": "a20307c6eab00f0cdf62f85a415715e2e0b61bea77b1956a74bcc63faa9a2ca9"
     },
     {
       "path": "tests/fixtures/private_api/synthetic_sell_receipt.json",
@@ -2539,18 +2185,6 @@
       "tier": "synthetic",
       "bytes": 4043,
       "sha256": "b71553c71f15d353c619f59b75c6af56ccb6b030a590e8de080cf6228663b015"
-    },
-    {
-      "path": "tests/fixtures/private_api/thin_node_validation_20261016.json",
-      "tier": "synthetic",
-      "bytes": 132424,
-      "sha256": "89120e0eb54c2e40329ea1947e4769426b3343788019916bf530489ca44f28ed"
-    },
-    {
-      "path": "tests/fixtures/private_api/usability_baseline_validation_20261017.json",
-      "tier": "review",
-      "bytes": 1164,
-      "sha256": "b2267f3987e5430064b68ce50fb638ce7e7777e151f7f0dfbee58e7529976757"
     },
     {
       "path": "tests/fixtures/private_api/wallet_lifecycle.json",

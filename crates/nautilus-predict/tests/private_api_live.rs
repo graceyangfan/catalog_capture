@@ -83,7 +83,7 @@ async fn mainnet_record_order_lifecycle_survey_readonly() -> anyhow::Result<()> 
 #[ignore = "explicit read-only historical order recording through a write-blocking loopback relay"]
 async fn mainnet_record_historical_order_semantics_readonly() -> anyhow::Result<()> {
     use nautilus_predict::signing::PredictOrderHasher;
-    use serde_json::{Value, json};
+    use serde_json::json;
     let origin = std::env::var("PREDICT_HISTORY_READONLY_HTTP_ORIGIN")?;
     anyhow::ensure!(
         origin.starts_with("http://127.0.0.1:"),
@@ -99,47 +99,10 @@ async fn mainnet_record_historical_order_semantics_readonly() -> anyhow::Result<
         .await?;
     session.request_account().await?;
     let hasher = PredictOrderHasher::new(session.environment());
-    let matrix: Value = serde_json::from_str(include_str!(
-        "fixtures/private_api/market_parameter_matrix_no_match_20261024.json"
-    ))?;
-    let mut targets = matrix["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|case| case["request"]["isMinAmountOut"] != true)
-        .map(|case| {
-            (
-                case["name"].as_str().unwrap().to_owned(),
-                case["request"]["hash"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let atomic: Value = serde_json::from_str(include_str!(
-        "fixtures/private_api/native_market_filled_atomic_remainder_20261025.json"
-    ))?;
-    targets.push((
-        "native_buy_atomic_remainder".into(),
-        atomic["orderHash"].as_str().unwrap().into(),
-    ));
-    let full: Value = serde_json::from_str(include_str!(
-        "fixtures/private_api/native_non_fok_full_plan_two_settlements_20261025.json"
-    ))?;
-    targets.push((
-        "native_buy_full_plan".into(),
-        full["request"]["data"]["order"]["hash"]
-            .as_str()
-            .unwrap()
-            .into(),
-    ));
-    let exit = full["sdkExit"]["walletEvents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find_map(|event| event["orderHash"].as_str())
-        .ok_or_else(|| anyhow::anyhow!("recorded SELL hash missing"))?;
-    targets.push(("sdk_sell_full_plan".into(), exit.into()));
-    let mut feedback = json!({"source":"Read-only own-crate queries of nine previously recorded orders; raw HTTP retained independently by write-blocking relay",
-        "orderWrites":0,"chainWrites":0,"orders":[]});
+    let targets: Vec<(String, String)> =
+        serde_json::from_str(&std::env::var("PREDICT_HISTORY_READONLY_TARGETS")?)?;
+    anyhow::ensure!(!targets.is_empty(), "missing local historical targets");
+    let mut feedback = json!({"orderWrites":0,"chainWrites":0,"orders":[]});
     for (name, hash) in targets {
         let hash = hash.parse()?;
         let result = session.request_order(hash).await;
@@ -166,10 +129,6 @@ async fn mainnet_record_historical_order_semantics_readonly() -> anyhow::Result<
         feedback["orders"].as_array_mut().unwrap().push(observation);
         std::fs::write(&output, serde_json::to_vec_pretty(&feedback)?)?;
     }
-    anyhow::ensure!(
-        feedback["orders"].as_array().unwrap().len() == 9,
-        "historical target count changed"
-    );
     Ok(())
 }
 

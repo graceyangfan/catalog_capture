@@ -423,6 +423,8 @@ impl PredictDataSession {
                         version: self.discovery.version()?,
                         current_market_id: None,
                         pending_market_id: None,
+                        window_end_ns: 0,
+                        preloaded_start_ns: None,
                         next_refresh_ns: 0,
                     },
                 );

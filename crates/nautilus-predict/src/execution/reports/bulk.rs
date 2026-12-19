@@ -137,6 +137,11 @@ pub(in crate::execution) fn bulk_task(
             })
             .collect::<HashSet<_>>()
     };
+    let registered_v2 = evidence
+        .lock()
+        .expect("fill evidence poisoned")
+        .v2_orders
+        .clone();
     let instrument_id = cmd.instrument_id;
     let open_only = cmd.open_only;
     let requested_token = instrument_id.and_then(|id| {
@@ -168,6 +173,46 @@ pub(in crate::execution) fn bulk_task(
                             == crate::http::account_models::PredictOrderStatus::Open),
                         "Predict OPEN query returned terminal order"
                     );
+                }
+                let mut v2_targets = registered_v2
+                    .intersection(&targets)
+                    .copied()
+                    .collect::<HashSet<_>>();
+                let mut v2_open = HashSet::new();
+                if config.v2_reconciliation_enabled() {
+                    for row in config
+                        .session
+                        .collect_v2_open_orders(config.report_page_size, config.max_report_pages)
+                        .await?
+                    {
+                        if instrument_id
+                            .is_none_or(|id| parse_market_id(&id).ok() == Some(row.market_id))
+                            && requested_token
+                                .as_ref()
+                                .is_none_or(|token| *token == row.position_id.to_string())
+                        {
+                            let id = VenueOrderId::new(format!("{:#x}", row.hash));
+                            v2_targets.insert(id);
+                            v2_open.insert(id);
+                        }
+                    }
+                }
+                let mut v2 = Vec::new();
+                for id in &v2_targets {
+                    if open_only && !v2_open.contains(id) {
+                        continue;
+                    }
+                    v2.push((
+                        *id,
+                        super::collect_target_protocol(
+                            &config,
+                            id.as_str().parse()?,
+                            super::HistoryRead::CheckHistory,
+                            true,
+                            |_| Ok(()),
+                        )
+                        .await?,
+                    ));
                 }
                 let mut hashes = HashSet::new();
                 rows.retain(|row| {
@@ -210,12 +255,36 @@ pub(in crate::execution) fn bulk_task(
                         "Predict cached report scope exceeds bound"
                     );
                     for id in targets.difference(&hashes) {
-                        rows.push(config.session.request_order(id.as_str().parse()?).await?);
+                        if v2_targets.contains(id) {
+                            continue;
+                        }
+                        let hash = id.as_str().parse()?;
+                        match config.session.request_order(hash).await {
+                            Ok(row) => rows.push(row),
+                            Err(
+                                crate::http::error::Error::Http { status: 404, .. }
+                                | crate::http::error::Error::Api { status: 404, .. },
+                            ) if config.v2_reconciliation_enabled() => {
+                                v2.push((
+                                    *id,
+                                    super::collect_target_protocol(
+                                        &config,
+                                        hash,
+                                        super::HistoryRead::CheckHistory,
+                                        true,
+                                        |_| Ok(()),
+                                    )
+                                    .await?,
+                                ));
+                                v2_targets.insert(*id);
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
                     }
                 }
                 // Establish recovery scope before reading history. A retired wallet token
                 // with no retained order must not require an account-wide trade scan.
-                let holdings = if bundle_fills {
+                let mut holdings = if bundle_fills {
                     let holdings = config
                         .session
                         .collect_positions(None, config.report_page_size, config.max_report_pages)
@@ -230,6 +299,65 @@ pub(in crate::execution) fn bulk_task(
                 } else {
                     Vec::new()
                 };
+                // Current V2 holdings require the same bounded inventory-prefix proof as legacy holdings.
+                if config.v2_reconciliation_enabled() {
+                    let holding_markets = holdings
+                        .iter()
+                        .map(|position| position.market.id)
+                        .collect::<BTreeSet<_>>();
+                    for market_id in holding_markets {
+                        if let crate::http::market_models::ExecutionMarket::V2(market) =
+                            config.session.request_execution_route(market_id).await?
+                        {
+                            let history = config
+                                .session
+                                .collect_v2_market_matches(
+                                    market_id,
+                                    config.report_page_size,
+                                    config.max_report_pages,
+                                )
+                                .await?;
+                            let known = history
+                                .iter()
+                                .flat_map(|row| std::iter::once(&row.taker).chain(&row.makers))
+                                .filter(|leg| {
+                                    leg.signer == wallet
+                                        && v2_targets.contains(&VenueOrderId::new(format!(
+                                            "{:#x}",
+                                            leg.hash
+                                        )))
+                                })
+                                .map(|leg| leg.hash)
+                                .collect::<HashSet<_>>();
+                            let required = reports::scope::required_v2_orders(
+                                &market, &history, &holdings, wallet, &known,
+                            )?;
+                            for hash in required {
+                                let id = VenueOrderId::new(format!("{hash:#x}"));
+                                if v2_targets.insert(id) {
+                                    anyhow::ensure!(
+                                        v2_targets.len()
+                                            <= usize::try_from(config.report_page_size)?
+                                                * config.max_report_pages,
+                                        "Predict V2 recovery scope exceeds bound"
+                                    );
+                                    v2.push((
+                                        id,
+                                        super::collect_target_protocol(
+                                            &config,
+                                            hash,
+                                            super::HistoryRead::CheckHistory,
+                                            true,
+                                            |_| Ok(()),
+                                        )
+                                        .await?,
+                                    ));
+                                }
+                            }
+                            holdings.retain(|position| position.market.id != market_id);
+                        }
+                    }
+                }
                 let matched = !open_only
                     || rows.iter().any(|row| {
                         rust_decimal::Decimal::from_str_exact(&row.amount_filled)
@@ -289,7 +417,7 @@ pub(in crate::execution) fn bulk_task(
                         rows.push(config.session.request_order(id.as_str().parse()?).await?);
                     }
                 }
-                Ok::<_, anyhow::Error>((rows, matches, clock.get_time_ns()))
+                Ok::<_, anyhow::Error>((rows, matches, v2, clock.get_time_ns()))
             };
             tokio::time::timeout(
                 std::time::Duration::from_secs(config.request_timeout_secs),
@@ -298,7 +426,7 @@ pub(in crate::execution) fn bulk_task(
             .await
             .context("Predict bulk report collection timed out")?
         },
-        move |(rows, matches, now)| {
+        move |(rows, matches, v2, now)| {
             anyhow::ensure!(
                 !cancellation.is_cancelled(),
                 "Predict bulk report generation stopped"
@@ -314,6 +442,7 @@ pub(in crate::execution) fn bulk_task(
                         .filter_map(|leg| leg.hash)
                 }))
                 .map(|hash| VenueOrderId::new(format!("{hash:#x}")))
+                .chain(v2.iter().map(|(id, _)| *id))
                 .collect::<HashSet<_>>();
             let mut orders = HashMap::new();
             let observed = observed_orders.lock().expect("order snapshots poisoned");
@@ -359,7 +488,7 @@ pub(in crate::execution) fn bulk_task(
                     .collect(),
             };
             drop(cache);
-            let routes = rows
+            let mut routes = rows
                 .iter()
                 .map(|row| {
                     Ok((
@@ -373,7 +502,7 @@ pub(in crate::execution) fn bulk_task(
                     ))
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
-            let result = finish(
+            let mut result = finish(
                 rows,
                 matches,
                 now,
@@ -384,6 +513,30 @@ pub(in crate::execution) fn bulk_task(
                 fill_start,
                 bundle_fills,
             )?;
+            {
+                let mut facts = evidence.lock().expect("fill evidence poisoned");
+                for (id, collection) in v2 {
+                    anyhow::ensure!(
+                        bundle_fills || context.orders.contains_key(&id),
+                        "Predict V2 order list contains unclaimed venue order"
+                    );
+                    let rest_id = collection.rest_id();
+                    let (report, fills) = collection.prepare(id, &context, &hasher, &facts, now)?;
+                    if open_only
+                        && !matches!(
+                            report.order_status,
+                            nautilus_model::enums::OrderStatus::Accepted
+                                | nautilus_model::enums::OrderStatus::PartiallyFilled
+                        )
+                    {
+                        continue;
+                    }
+                    facts.register_v2_order(id);
+                    routes.push((id, rest_id));
+                    result.0.push(report);
+                    result.1.extend(fills);
+                }
+            }
             let reported = result
                 .0
                 .iter()

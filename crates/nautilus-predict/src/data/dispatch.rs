@@ -120,6 +120,17 @@ impl PredictDataSession {
                 .context("failed to decode Predict orderbook snapshot")?;
         let snapshot =
             PredictOrderbookSnapshot::from_wire(&context, wire, self.clock.get_time_ns())?;
+        // Never seed the successor cache or retire the active selector from a
+        // pre-open book. Independent native subscriptions retain their own feed.
+        let early = self.dynamic_subscriptions.values().any(|state| {
+            state.pending_market_id == Some(market_id)
+                && state.preloaded_start_ns.is_some_and(|start| {
+                    snapshot.ts_init.as_u64() < start || snapshot.ts_event.as_u64() < start
+                })
+        });
+        if early && self.native_owners(market_id) == 0 {
+            return Ok(());
+        }
         let source = self.books.entry(market_id).or_default();
         let admissible = source
             .last_timestamp
@@ -158,6 +169,9 @@ impl PredictDataSession {
                     subscription.last_quote = Some(quote);
                 }
             }
+        }
+        if early {
+            return Ok(());
         }
         let native_owners = self.native_owners(market_id);
         // Native-only interest must not create an unsolicited custom-data stream.

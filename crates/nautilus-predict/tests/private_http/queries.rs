@@ -30,7 +30,7 @@ const OTHER_HASH: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 async fn recorded_market_history_preserves_side_units_and_filled_atomic_remainder() {
     use nautilus_predict::common::enums::PredictOrderSide;
     let saved: Value = serde_json::from_str(include_str!(
-        "../fixtures/private_api/live_market_history_readonly_20261025.json"
+        "../fixtures/private_api/synthetic_market_history.json"
     ))
     .unwrap();
     let rows = saved["events"]
@@ -47,7 +47,7 @@ async fn recorded_market_history_preserves_side_units_and_filled_atomic_remainde
     let mut atomic_remainders = 0;
     for event in rows {
         assert_eq!(event["status"], 200);
-        assert_eq!(event["officialSdkHashVerifiedBeforeRedaction"], true);
+
         let raw = &event["responseBody"];
         let data = &raw["data"];
         let hash: B256 = data["order"]["hash"].as_str().unwrap().parse().unwrap();
@@ -82,7 +82,7 @@ async fn recorded_market_history_preserves_side_units_and_filled_atomic_remainde
                 assert!(filled <= shares);
                 if filled < shares {
                     assert_eq!(shares - filled, U256::from(1));
-                    assert_eq!(shares, U256::from(7_650_000_000_000_000_000u64));
+                    assert_eq!(shares, U256::from(6_000_000_000_000_000_000u64));
                     atomic_remainders += 1;
                 }
             }

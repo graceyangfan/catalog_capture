@@ -17,6 +17,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use alloy::primitives::{B256, U256};
@@ -130,6 +131,10 @@ pub(super) struct FillEvidence {
     pub notifications: SettlementNotifications,
     pub(super) chain_recheck: HashMap<VenueOrderId, nautilus_core::UUID4>,
     pub(super) chain_logs: super::chain_logs::OrderLogs,
+    pub(super) v2_orders: HashSet<VenueOrderId>,
+    v2_chain_arrivals: HashMap<VenueOrderId, HashMap<super::chain_logs::Key, Instant>>,
+    v2_wallet_arrivals: HashMap<VenueOrderId, HashMap<TradeId, Instant>>,
+    v2_arrival_reported: HashMap<VenueOrderId, HashSet<TradeId>>,
     deferred_cancels: ahash::AHashMap<VenueOrderId, PredictWalletEvent>,
     by_order: ahash::AHashMap<VenueOrderId, OrderEvidence>,
     queued: ahash::AHashMap<VenueOrderId, HashMap<TradeId, Option<nautilus_core::UnixNanos>>>,
@@ -312,6 +317,122 @@ fn same_facts(left: &BufferedFill, right: &BufferedFill) -> bool {
 }
 
 impl FillEvidence {
+    /// Bind an order hash to the Predict protocol before command transmission. The same
+    /// binding can be learned from a verified owned settlement during recovery.
+    pub fn register_v2_order(&mut self, owner: VenueOrderId) {
+        self.v2_orders.insert(owner);
+    }
+
+    pub fn v2_wallet_arrived(&mut self, fill: &BufferedFill, received: Instant) {
+        let owner = fill.report.venue_order_id;
+        if self.v2_orders.contains(&owner) {
+            self.v2_wallet_arrivals
+                .entry(owner)
+                .or_default()
+                .entry(fill.report.trade_id)
+                .or_insert(received);
+            self.compare_v2_arrival(owner, fill.report.trade_id);
+        }
+    }
+
+    pub fn v2_chain_arrived(
+        &mut self,
+        owner: VenueOrderId,
+        key: super::chain_logs::Key,
+        removed: bool,
+        backfill: bool,
+    ) {
+        if removed {
+            if let Some(arrivals) = self.v2_chain_arrivals.get_mut(&owner) {
+                arrivals.remove(&key);
+            }
+        } else if !backfill {
+            self.v2_chain_arrivals
+                .entry(owner)
+                .or_default()
+                .entry(key)
+                .or_insert_with(Instant::now);
+        }
+        let trades = self
+            .by_order
+            .get(&owner)
+            .map(|orders| orders.ids.clone())
+            .unwrap_or_default();
+        for trade in trades {
+            self.compare_v2_arrival(owner, trade);
+        }
+    }
+
+    // Only compare an independently associated, single participant in one transaction.
+    // Multi-log transactions and historical backfills cannot establish live arrival latency.
+    fn compare_v2_arrival(&mut self, owner: VenueOrderId, trade: TradeId) {
+        let Some(wallet) = self
+            .v2_wallet_arrivals
+            .get(&owner)
+            .and_then(|arrivals| arrivals.get(&trade))
+            .copied()
+        else {
+            return;
+        };
+        let Some(fill) = self.entries.get(&trade) else {
+            return;
+        };
+        let Some(tx) = fill.raw.transaction_hash else {
+            return;
+        };
+        let Some(logs) = self.chain_logs.get(&owner) else {
+            return;
+        };
+        let mut candidates = logs.iter().filter(|(key, _)| key.tx == tx);
+        let Some((key, observed)) = candidates.next() else {
+            return;
+        };
+        if candidates.next().is_some()
+            || observed.removed
+            || !observed.v2.is_some_and(|leg| {
+                leg.shares == fill.raw.gross_shares
+                    && leg.fee == fill.raw.fee
+                    && crate::blockchain::v2::verify_price(
+                        leg.collateral,
+                        leg.shares,
+                        fill.raw.price,
+                    )
+                    .is_ok()
+            })
+        {
+            return;
+        }
+        let Some(chain) = self
+            .v2_chain_arrivals
+            .get(&owner)
+            .and_then(|arrivals| arrivals.get(key))
+            .copied()
+        else {
+            return;
+        };
+        if self
+            .v2_arrival_reported
+            .entry(owner)
+            .or_default()
+            .insert(trade)
+        {
+            let (first, gap) = if chain <= wallet {
+                ("BSC WSS", wallet.duration_since(chain))
+            } else {
+                ("wallet WS", chain.duration_since(wallet))
+            };
+            log::info!(
+                "Predict V2 settlement observed first by {first}; arrival gap {:.3} ms",
+                gap.as_secs_f64() * 1000.0
+            );
+        }
+    }
+
+    #[cfg(test)]
+    pub fn v2_arrival_count(&self, owner: VenueOrderId) -> usize {
+        self.v2_arrival_reported.get(&owner).map_or(0, HashSet::len)
+    }
+
     // A receipt identifies an execution by (signed order, transaction). Venue
     // settlements acquire that alias only after REST supplies the transaction,
     // or when one allocation consumes the entire signed base quantity.
@@ -472,12 +593,14 @@ impl FillEvidence {
     ) -> anyhow::Result<()> {
         let hash = report.venue_order_id;
         if report.order_status == nautilus_model::enums::OrderStatus::Canceled
-            && (self.deferred_cancels.get(&hash).is_some_and(|event| {
-                event.order.details.quantity_filled > report.filled_qty.as_decimal()
-            }) || self
-                .notifications
-                .pending_for_order(hash)
-                .any(|id| !trades.contains(&id)))
+            && ((!self.v2_orders.contains(&hash)
+                && self.deferred_cancels.get(&hash).is_some_and(|event| {
+                    event.order.details.quantity_filled > report.filled_qty.as_decimal()
+                }))
+                || self
+                    .notifications
+                    .pending_for_order(hash)
+                    .any(|id| !trades.contains(&id)))
         {
             return Err(super::recovery::HistoryPending.into());
         }
@@ -508,6 +631,10 @@ impl FillEvidence {
         self.notifications.retire_orders(retired);
         for hash in retired {
             self.chain_logs.remove(hash);
+            self.v2_orders.remove(hash);
+            self.v2_chain_arrivals.remove(hash);
+            self.v2_wallet_arrivals.remove(hash);
+            self.v2_arrival_reported.remove(hash);
             self.chain_recheck.remove(hash);
             self.deferred_cancels.remove(hash);
             self.queued.remove(hash);
@@ -1065,6 +1192,9 @@ impl FillEvidence {
                     old.settlement_id.clone_from(&report.raw.settlement_id);
                 }
                 old.transaction_hash = old.transaction_hash.or(report.raw.transaction_hash);
+            }
+            if self.v2_orders.contains(&report.report.venue_order_id) {
+                self.compare_v2_arrival(report.report.venue_order_id, report.report.trade_id);
             }
         }
         Ok(())

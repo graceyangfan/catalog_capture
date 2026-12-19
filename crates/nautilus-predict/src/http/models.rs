@@ -39,11 +39,32 @@ pub struct PredictMarketsData {
     pub markets: Vec<PredictMarket>,
 }
 
+/// A recurring market round with authoritative UTC boundaries.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PredictSeriesRound {
+    pub protocol: Option<PredictMarketProtocol>,
+    pub series_slug: String,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub markets: Vec<PredictMarket>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PredictMarketProtocol {
+    Legacy,
+    Predict,
+}
+
 /// Public market definition used for discovery and instrument conversion.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PredictMarket {
     pub id: u64,
+    pub category_slug: Option<String>,
+    #[serde(skip)]
+    pub protocol: Option<PredictMarketProtocol>,
     pub title: String,
     pub decimal_precision: u8,
     pub outcomes: Vec<PredictOutcome>,
@@ -89,7 +110,9 @@ pub struct PredictVariantData {
 pub struct PredictOutcome {
     pub name: String,
     pub index_set: u8,
+    #[serde(default)]
     pub on_chain_id: String,
+    pub position_id: Option<String>,
 }
 
 // Read the original JSON token rather than passing a numeric price through f64.

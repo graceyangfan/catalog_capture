@@ -40,7 +40,7 @@ use crate::{
     blockchain::PredictChainClient,
     common::{contracts::PredictExchangeType, parse_market_id},
     config::PredictExecutionClientConfig,
-    http::market_models::PredictExecutionMarket,
+    http::market_models::{ExecutionMarket, PredictExecutionMarket},
 };
 
 // Prepared signing inputs have one client account/environment owner. Cash reporting
@@ -190,7 +190,7 @@ pub(super) fn upsert_instrument(
 
 #[derive(Clone, Debug)]
 pub(super) struct MarketMetadata {
-    pub market: Arc<PredictExecutionMarket>,
+    pub market: Arc<ExecutionMarket>,
     pub observed: UnixNanos,
 }
 
@@ -200,6 +200,31 @@ impl ExecutionInstrument {
             .load()
             .get(&self.instrument.id())
             .is_some_and(|entry| Arc::ptr_eq(&entry.market, &self.market))
+    }
+
+    fn validate_route(&self, market: &ExecutionMarket) -> anyhow::Result<()> {
+        match market {
+            ExecutionMarket::Legacy(market) => self.validate_market(market),
+            ExecutionMarket::V2(market) => {
+                let token: U256 = self.instrument.raw_symbol().as_str().parse()?;
+                anyhow::ensure!(
+                    market.id == parse_market_id(&self.instrument.id())?
+                        && market.trading_status == "OPEN"
+                        && market.decimal_precision == self.instrument.price_precision()
+                        && market
+                            .outcomes
+                            .iter()
+                            .any(|outcome| outcome.position_id == token
+                                && crate::common::instrument_id_from_outcome(
+                                    market.id,
+                                    outcome.index_set
+                                )
+                                .is_ok_and(|id| id == self.instrument.id())),
+                    "Predict V2 market identity, status or precision mismatch"
+                );
+                Ok(())
+            }
+        }
     }
 
     fn validate_market(&self, market: &PredictExecutionMarket) -> anyhow::Result<()> {
@@ -280,7 +305,7 @@ impl ExecutionInstrument {
             Duration::from_secs(config.request_timeout_secs),
             config
                 .session
-                .request_execution_market(parse_market_id(&self.instrument.id())?),
+                .request_execution_route(parse_market_id(&self.instrument.id())?),
         )
         .await
         .context("Predict execution market collection timed out")??;
@@ -292,15 +317,18 @@ impl ExecutionInstrument {
             "Predict market collection lost its instrument or wallet generation"
         );
         let validated = (|| -> anyhow::Result<()> {
-            self.validate_market(&market)?;
+            self.validate_route(&market)?;
             let definitions = definitions.load();
             for outcome in [1, 2] {
-                let id = crate::common::instrument_id_from_outcome(market.id, outcome)?;
+                let id = crate::common::instrument_id_from_outcome(
+                    parse_market_id(&self.instrument.id())?,
+                    outcome,
+                )?;
                 if let Some(entry) = definitions.get(&id)
                     && entry.instrument.id() != self.instrument.id()
                     && Arc::ptr_eq(&entry.market, &self.market)
                 {
-                    entry.validate_market(&market)?;
+                    entry.validate_route(&market)?;
                 }
             }
             Ok(())

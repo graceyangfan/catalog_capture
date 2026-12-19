@@ -56,6 +56,6 @@ the [Predict private API guide](../docs/how_to/predict-private-api-tests.md) for
 explicit read-only checks. Funded tools require an agreed execution scope and
 budget; normal offline tests do not invoke their entry points.
 
-Retain raw redacted JSON/JSONL, Native journals and collector logs together.
-Do not overwrite a real capture with synthetic output. Follow the crate guide's
-manifest and evidence rules before committing new recordings.
+Keep recordings, journals and collector logs outside Git, including redacted
+copies. Build regression cases from independently invented inputs. See the
+[fixture policy](../crates/nautilus-predict/tests/fixtures/private_api/README.md).

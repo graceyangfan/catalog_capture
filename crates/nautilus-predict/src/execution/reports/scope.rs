@@ -29,6 +29,8 @@ use crate::{
     },
 };
 
+type Groups = BTreeMap<nautilus_core::UnixNanos, (Decimal, HashSet<B256>, u8)>;
+
 /// Keep complete known orders and the nearest confirmed inventory prefix explaining
 /// each current holding. Older flat cycles without an order owner are not new activity.
 /// Group equal timestamps: venue history does not establish an order within that group.
@@ -39,7 +41,6 @@ pub(in crate::execution) fn required_orders(
     known: &HashSet<B256>,
     require_prefix: bool,
 ) -> anyhow::Result<HashSet<B256>> {
-    type Groups = BTreeMap<nautilus_core::UnixNanos, (Decimal, HashSet<B256>, u8)>;
     let mut groups: HashMap<(u64, u32), Groups> = HashMap::new();
     let mut holdings = HashMap::new();
     for position in positions {
@@ -131,8 +132,36 @@ pub(in crate::execution) fn required_orders(
             "Predict inventory history is outside authenticated account"
         );
     }
+    let mut selected = select_inventory_groups(groups, &holdings, known, require_prefix)?;
+    // A settlement may contain multiple owned legs. Preserve its participant context
+    // rather than silently rewriting an authenticated match into a different event.
+    loop {
+        let before = selected.len();
+        for row in matches {
+            let hashes = std::iter::once(&row.taker)
+                .chain(row.makers.iter())
+                .filter(|leg| leg.signer == wallet)
+                .filter_map(|leg| leg.hash)
+                .collect::<Vec<_>>();
+            if hashes.iter().any(|hash| selected.contains(hash)) {
+                selected.extend(hashes);
+            }
+        }
+        if before == selected.len() {
+            break;
+        }
+    }
+    Ok(selected)
+}
+
+fn select_inventory_groups(
+    groups: HashMap<(u64, u32), Groups>,
+    holdings: &HashMap<(u64, u32), Decimal>,
+    known: &HashSet<B256>,
+    require_prefix: bool,
+) -> anyhow::Result<HashSet<B256>> {
     let mut selected = known.clone();
-    for (key, target) in &holdings {
+    for (key, target) in holdings {
         anyhow::ensure!(
             !require_prefix || target.is_zero() || groups.contains_key(key),
             "Predict current holding lacks confirmed inventory prefix"
@@ -180,15 +209,101 @@ pub(in crate::execution) fn required_orders(
             selected.extend(segment);
         }
     }
-    // A settlement may contain multiple owned legs. Preserve its participant context
-    // rather than silently rewriting an authenticated match into a different event.
+    Ok(selected)
+}
+
+/// The same inventory-prefix selection with V2 gross shares and monetary fees.
+pub(super) fn required_v2_orders(
+    market: &crate::http::v2::PredictV2Market,
+    matches: &[crate::http::v2::PredictV2Match],
+    positions: &[PredictPositionData],
+    wallet: Address,
+    known: &HashSet<B256>,
+) -> anyhow::Result<HashSet<B256>> {
+    use crate::http::v2::PredictV2Side;
+    let mut groups: HashMap<(u64, u32), Groups> = HashMap::new();
+    let mut holdings = HashMap::new();
+    for position in positions
+        .iter()
+        .filter(|position| position.market.id == market.id)
+    {
+        anyhow::ensure!(
+            market
+                .outcomes
+                .iter()
+                .any(
+                    |outcome| u32::from(outcome.index_set) == position.outcome.index_set
+                        && Some(outcome.position_id) == position.outcome.position_id
+                ),
+            "Predict V2 holding position differs from market"
+        );
+        anyhow::ensure!(
+            holdings
+                .insert(
+                    (market.id, position.outcome.index_set),
+                    exact_wei(position.amount)?
+                )
+                .is_none(),
+            "Predict V2 duplicate holding"
+        );
+    }
+    let mut seen = HashSet::new();
+    for row in matches {
+        anyhow::ensure!(
+            row.market_id == market.id
+                && !row.settlement_id.is_empty()
+                && !row.transaction_hash.is_zero(),
+            "Predict V2 invalid inventory match"
+        );
+        let timestamp = reports::trades::match_timestamp(&row.executed_at)?;
+        let mut own = false;
+        for leg in std::iter::once(&row.taker)
+            .chain(&row.makers)
+            .filter(|leg| leg.signer == wallet)
+        {
+            own = true;
+            anyhow::ensure!(
+                !leg.amount.is_zero()
+                    && !leg.hash.is_zero()
+                    && seen.insert((&row.settlement_id, leg.hash)),
+                "Predict V2 duplicate or invalid inventory settlement"
+            );
+            let outcome = market
+                .outcomes
+                .iter()
+                .find(|outcome| outcome.position_id == leg.position_id)
+                .context("Predict V2 inventory position missing")?;
+            let signed = exact_wei(leg.amount)?
+                * if leg.side == PredictV2Side::Bid {
+                    Decimal::ONE
+                } else {
+                    -Decimal::ONE
+                };
+            let group = groups
+                .entry((market.id, u32::from(outcome.index_set)))
+                .or_default()
+                .entry(timestamp)
+                .or_default();
+            group.0 = group
+                .0
+                .checked_add(signed)
+                .context("Predict V2 inventory sum overflow")?;
+            group.1.insert(leg.hash);
+            group.2 |= if leg.side == PredictV2Side::Bid { 1 } else { 2 };
+        }
+        anyhow::ensure!(
+            own,
+            "Predict V2 inventory history is outside authenticated account"
+        );
+    }
+    let mut selected = select_inventory_groups(groups, &holdings, known, true)?;
     loop {
         let before = selected.len();
         for row in matches {
             let hashes = std::iter::once(&row.taker)
-                .chain(row.makers.iter())
+                .chain(&row.makers)
                 .filter(|leg| leg.signer == wallet)
-                .filter_map(|leg| leg.hash)
+                .map(|leg| leg.hash)
                 .collect::<Vec<_>>();
             if hashes.iter().any(|hash| selected.contains(hash)) {
                 selected.extend(hashes);
@@ -275,6 +390,15 @@ pub async fn reconciliation_market_ids(
             )
             .await?;
             let mut ids = std::collections::BTreeSet::new();
+            if config.v2_reconciliation_enabled() {
+                for order in config
+                    .session
+                    .collect_v2_open_orders(config.report_page_size, config.max_report_pages)
+                    .await?
+                {
+                    ids.insert(order.market_id);
+                }
+            }
             for order in orders {
                 anyhow::ensure!(
                     order.status == crate::http::account_models::PredictOrderStatus::Open,
@@ -301,6 +425,32 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[test]
+    fn v2_current_holding_requires_exact_gross_share_prefix() {
+        let market = serde_json::from_value(json!({"id":42,"categorySlug":"synthetic","tradingStatus":"OPEN","decimalPrecision":2,"feeRateBps":200,"makerFeeBps":100,"feeExponent":1,"outcomes":[{"indexSet":1,"positionId":"42"},{"indexSet":2,"positionId":"43"}]})).unwrap();
+        let outcome =
+            json!({"name":"YES","indexSet":1,"onChainId":"11","positionId":"42","status":null});
+        let mut holding: PredictPositionData = serde_json::from_value(json!({"id":"synthetic-holding","market":{"id":42,"isNegRisk":false,"isYieldBearing":false,"decimalPrecision":2,"outcomes":[outcome.clone()]},"outcome":outcome,"amount":"10000000000000000000","valueUsd":"4","averageBuyPriceUsd":"0.4","pnlUsd":"0"})).unwrap();
+        let matched = crate::blockchain::v2::tests::synthetic_match();
+        let wallet = matched.taker.signer;
+        let hash = matched.taker.hash;
+        assert_eq!(
+            required_v2_orders(
+                &market,
+                std::slice::from_ref(&matched),
+                std::slice::from_ref(&holding),
+                wallet,
+                &HashSet::new()
+            )
+            .unwrap(),
+            HashSet::from([hash])
+        );
+        holding.amount += alloy::primitives::U256::ONE;
+        assert!(
+            required_v2_orders(&market, &[matched], &[holding], wallet, &HashSet::new()).is_err()
+        );
+    }
 
     #[test]
     fn actual_closed_cycles_do_not_become_current_inventory_or_new_strategy_orders() {

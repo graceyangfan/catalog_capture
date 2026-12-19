@@ -27,6 +27,7 @@ pub mod parse;
 mod receipt;
 mod recovery;
 mod reports;
+pub mod v2;
 mod wallet;
 
 use std::sync::{

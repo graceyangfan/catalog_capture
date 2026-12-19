@@ -172,7 +172,9 @@ async fn replay(chain_first: bool, partial: bool) {
     market["feeRateBps"] = json!(200);
     market["tradingStatus"] = json!("OPEN");
     *def.market.lock().unwrap() = Some(metadata::MarketMetadata {
-        market: Arc::new(serde_json::from_value(market).unwrap()),
+        market: Arc::new(crate::http::market_models::ExecutionMarket::Legacy(
+            serde_json::from_value(market).unwrap(),
+        )),
         observed: 1.into(),
     });
     ctx.instruments

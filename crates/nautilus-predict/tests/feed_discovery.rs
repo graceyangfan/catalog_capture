@@ -1,5 +1,5 @@
 // Copyright (C) 2026 yfclark and contributors. LGPL-3.0-or-later.
-//! Canonical and legacy feed selectors use the same REST category discovery.
+//! Recurring market discovery uses authoritative venue round boundaries.
 #![cfg(feature = "live")]
 
 use std::sync::{Arc, Mutex};
@@ -10,29 +10,49 @@ use nautilus_predict::{
 };
 use serde_json::{Value, json};
 
-async fn category(State(requests): State<Arc<Mutex<Vec<String>>>>, uri: Uri) -> String {
+fn round(slug: &str, id: u64, start: &str, end: &str, feed: &str) -> Value {
+    json!({"seriesSlug":slug,"protocol":if id==1 {"LEGACY"} else {"PREDICT"},"startsAt":start,"endsAt":end,"markets":[{
+        "id":id,"title":"Bitcoin Up or Down - synthetic round","decimalPrecision":2,
+        "outcomes":[{"name":"Yes","indexSet":1,"onChainId":"1"},{"name":"No","indexSet":2,"onChainId":"2"}],
+        "variantData":{"type":"CRYPTO_UP_DOWN","priceFeedSymbol":feed}
+    }]})
+}
+
+async fn rounds(State(requests): State<Arc<Mutex<Vec<String>>>>, uri: Uri) -> String {
     requests.lock().unwrap().push(uri.path().to_string());
-    let fixture: Value =
-        serde_json::from_str(include_str!("../test_data/market_2859346.json")).unwrap();
-    json!({"success": true, "data": {"markets": [fixture["data"].clone()]}}).to_string()
+    let slug = "btc-updown-5m";
+    json!({"success":true,"cursor":null,"data":[
+        round(slug,3,"2030-01-01T00:10:00Z","2030-01-01T00:15:00Z","BTCUSDT"),
+        round(slug,1,"2030-01-01T00:00:00Z","2030-01-01T00:05:00Z","BTCUSDT"),
+        round(slug,2,"2030-01-01T00:05:00Z","2030-01-01T00:10:00Z","BTCUSDT")
+    ]})
+    .to_string()
 }
 
 #[tokio::test]
-async fn canonical_and_legacy_selectors_fetch_categories_without_search() {
+async fn series_discovery_uses_authoritative_windows_and_selects_successor() {
     let requests = Arc::new(Mutex::new(Vec::new()));
-    let app = Router::new()
-        .fallback(category)
-        .with_state(requests.clone());
+    let app = Router::new().fallback(rounds).with_state(requests.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let client = PredictHttpClient::new(
+        "fixture-key",
+        Some(&format!("http://{}", listener.local_addr().unwrap())),
+        5,
+    )
+    .unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = PredictHttpClient::new("fixture-key", Some(&origin), 5).unwrap();
-    // October 3 2026, 22:00:01 UTC: inside the fixture's 6PM–6:05PM ET window.
-    let now = chrono::DateTime::parse_from_rfc3339("2026-10-03T22:00:01Z")
-        .unwrap()
-        .timestamp_nanos_opt()
-        .unwrap() as u64;
-    for feed in ["BTCUSDT", "BTC/USDT", " btc/usdt "] {
+    let nanos = |value| {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .timestamp_nanos_opt()
+            .unwrap() as u64
+    };
+    for (feed, time, expected_id) in [
+        ("BTCUSDT", "2030-01-01T00:04:59Z", 1),
+        ("BTC/USDT", "2030-01-01T00:05:00Z", 2),
+        (" btc/usdt ", "2030-01-01T00:10:00Z", 3),
+    ] {
+        let now = nanos(time);
         let selected = discover_crypto_up_down_market(
             &client,
             &PredictCryptoUpDownSelector {
@@ -44,88 +64,23 @@ async fn canonical_and_legacy_selectors_fetch_categories_without_search() {
         )
         .await
         .unwrap();
-        assert_eq!(selected.market_id, 2_859_346);
+        assert_eq!(selected.market_id, expected_id);
+        use nautilus_predict::http::models::PredictMarketProtocol;
+        assert_eq!(
+            selected.series_protocol,
+            Some(if expected_id == 1 {
+                PredictMarketProtocol::Legacy
+            } else {
+                PredictMarketProtocol::Predict
+            })
+        );
         assert!(selected.window.start_ns <= now && now < selected.window.end_ns);
     }
-    let start = now / 1_000_000_000 / 300 * 300;
-    let expected = [
-        format!("/v1/categories/btc-updown-5m-{start}"),
-        format!("/v1/categories/btc-updown-5m-{}", start + 300),
-    ];
-    let actual = requests.lock().unwrap().clone();
-    assert_eq!(actual.len(), 6);
-    for pair in actual.as_chunks::<2>().0 {
-        assert_eq!(pair, expected.as_slice());
-    }
+    assert_eq!(
+        *requests.lock().unwrap(),
+        vec!["/v1/series/btc-updown-5m/rounds"; 3]
+    );
     server.abort();
-}
-
-#[tokio::test]
-async fn captured_daily_and_hourly_markets_use_calendar_categories_and_exact_windows() {
-    for (source, interval, now, start, end, slug) in [
-        (
-            include_str!("../test_data/market_3759734_daily.json"),
-            86_400,
-            "2026-10-26T10:00:00Z",
-            "2026-10-25T16:00:00Z",
-            "2026-10-26T16:00:00Z",
-            "bitcoin-up-or-down-on-october-26-2026",
-        ),
-        (
-            include_str!("../test_data/market_3737148_hourly.json"),
-            3600,
-            "2026-10-26T10:30:00Z",
-            "2026-10-26T10:00:00Z",
-            "2026-10-26T11:00:00Z",
-            "bitcoin-up-or-down-october-26-2026-6am-et",
-        ),
-    ] {
-        let fixture: Value = serde_json::from_str(source).unwrap();
-        let expected_market_id = fixture["data"]["id"].as_u64().unwrap();
-        let requests = Arc::new(Mutex::new(Vec::<String>::new()));
-        let seen = Arc::clone(&requests);
-        let app = Router::new().fallback(move |uri: Uri| {
-            let row = fixture["data"].clone();
-            let seen = Arc::clone(&seen);
-            async move {
-                seen.lock().unwrap().push(uri.path().to_string());
-                json!({"success":true,"data":{"markets":[row]}}).to_string()
-            }
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = PredictHttpClient::new(
-            "fixture-key",
-            Some(&format!("http://{}", listener.local_addr().unwrap())),
-            5,
-        )
-        .unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let nanos = |value| {
-            chrono::DateTime::parse_from_rfc3339(value)
-                .unwrap()
-                .timestamp_nanos_opt()
-                .unwrap() as u64
-        };
-        let selected = discover_crypto_up_down_market(
-            &client,
-            &PredictCryptoUpDownSelector {
-                price_feed_symbol: "BTCUSDT".into(),
-                title_asset: "Bitcoin".into(),
-                interval_secs: interval,
-            },
-            nanos(now),
-        )
-        .await
-        .unwrap();
-        assert_eq!(selected.market_id, expected_market_id);
-        assert_eq!(selected.window.start_ns, nanos(start));
-        assert_eq!(selected.window.end_ns, nanos(end));
-        let paths = requests.lock().unwrap();
-        assert_eq!(paths.len(), 2);
-        assert_eq!(paths[0], format!("/v1/categories/{slug}"));
-        assert!(paths.iter().all(|path| path.starts_with("/v1/categories/")));
-        server.abort();
-    }
 }
 
 #[tokio::test]
@@ -241,4 +196,68 @@ async fn public_market_pagination_rejects_a_repeated_cursor_without_extra_reques
     assert!(error.to_string().contains("repeated a cursor"));
     assert_eq!(requests.load(std::sync::atomic::Ordering::Relaxed), 2);
     server.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires a public-data API key"]
+async fn public_series_rounds_use_native_http_and_authoritative_windows() {
+    let key = std::env::var("PREDICT_PUBLIC_DATA_API_KEY").expect("public data credential");
+    let client = PredictHttpClient::new(&key, None, 10).unwrap();
+    let now = chrono::Utc::now().timestamp_nanos_opt().unwrap() as u64;
+    for seconds in [300, 900, 3600, 14400, 86400] {
+        let selector = PredictCryptoUpDownSelector {
+            price_feed_symbol: "BTCUSDT".into(),
+            title_asset: "Bitcoin".into(),
+            interval_secs: seconds,
+        };
+        let selected = discover_crypto_up_down_market(&client, &selector, now)
+            .await
+            .unwrap();
+        assert!(selected.window.end_ns > now);
+        assert!(selected.window.end_ns > selected.window.start_ns);
+    }
+    println!("Public series discovery: five intervals validated");
+}
+
+#[tokio::test]
+#[ignore = "read-only public series and category checks"]
+async fn public_five_minute_round_protocols() -> anyhow::Result<()> {
+    use nautilus_predict::http::models::PredictMarketProtocol;
+    let key = std::env::var("PREDICT_PUBLIC_DATA_API_KEY")?;
+    let client = PredictHttpClient::new(&key, None, 20)?;
+    for (symbol, asset) in [("BTC", "Bitcoin"), ("ETH", "Ethereum"), ("BNB", "BNB")] {
+        let selector = PredictCryptoUpDownSelector {
+            price_feed_symbol: format!("{symbol}USDT"),
+            title_asset: asset.into(),
+            interval_secs: 300,
+        };
+        let mut at = chrono::Utc::now().timestamp_nanos_opt().unwrap() as u64;
+        for phase in ["active", "next"] {
+            let selected = discover_crypto_up_down_market(&client, &selector, at).await?;
+            let window = selected.window;
+            anyhow::ensure!(
+                window.start_ns <= at
+                    && at < window.end_ns
+                    && window.end_ns - window.start_ns == 300_000_000_000,
+                "missing five minute window"
+            );
+            let market = client.request_market(selected.market_id).await?;
+            let protocol = market
+                .protocol
+                .ok_or_else(|| anyhow::anyhow!("unknown category protocol"))?;
+            anyhow::ensure!(
+                selected.series_protocol == Some(protocol),
+                "series and category disagree"
+            );
+            println!(
+                "Round protocol {symbol} {phase} {}",
+                match protocol {
+                    PredictMarketProtocol::Legacy => "LEGACY",
+                    PredictMarketProtocol::Predict => "PREDICT",
+                }
+            );
+            at = window.end_ns;
+        }
+    }
+    Ok(())
 }

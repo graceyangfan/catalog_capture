@@ -97,15 +97,48 @@ pub(super) async fn captured_resting_public_server() -> (String, String, JoinHan
 }
 
 async fn public_server_with_book(source: ReplayBook) -> (String, String, JoinHandle<()>) {
+    serve_public(
+        Router::new().route("/v1/markets/42", get(public_market)),
+        source,
+    )
+    .await
+}
+
+pub(super) async fn public_v2_server() -> (String, String, JoinHandle<()>) {
+    let router = Router::new()
+        .route(
+            "/v1/markets/42",
+            get(|| async {
+                json_response(json!({"success":true,"data":{
+                    "id":42,"title":"Synthetic binary market","decimalPrecision":3,
+                    "categorySlug":"synthetic-v2","outcomes":[
+                        {"name":"YES","indexSet":1,"onChainId":"333","positionId":"11"},
+                        {"name":"NO","indexSet":2,"onChainId":"444","positionId":"22"}
+                    ]
+                }}))
+            }),
+        )
+        .route(
+            "/v1/categories/synthetic-v2",
+            get(|| async {
+                json_response(
+                    json!({"success":true,"data":{"slug":"synthetic-v2","protocol":"PREDICT"}}),
+                )
+            }),
+        );
+    serve_public(router, ReplayBook::Rebound(1)).await
+}
+
+async fn serve_public(
+    router: Router<ReplayBook>,
+    source: ReplayBook,
+) -> (String, String, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let task = tokio::spawn(async move {
         axum::serve(
             listener,
-            Router::new()
-                .route("/v1/markets/42", get(public_market))
-                .route("/ws", get(public_socket))
-                .with_state(source),
+            router.route("/ws", get(public_socket)).with_state(source),
         )
         .await
         .unwrap();

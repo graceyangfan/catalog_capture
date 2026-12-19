@@ -155,6 +155,7 @@ impl Fixture {
             state.confirmed = Some(Arc::new(ConfirmedAccount {
                 epoch: 0,
                 rows: Arc::default(),
+                v2_rows: Arc::default(),
                 balance: snapshot,
             }));
             state.projected_revision = Some(0);
@@ -577,6 +578,7 @@ fn benchmark_open_owner_retirement() {
                     confirmed: Some(Arc::new(ConfirmedAccount {
                         epoch: 0,
                         rows,
+                        v2_rows: Arc::default(),
                         balance: snapshot,
                     })),
                     confirmed_terminal: ids.clone(),

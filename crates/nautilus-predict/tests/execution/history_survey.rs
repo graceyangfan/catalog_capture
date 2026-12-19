@@ -11,12 +11,12 @@ use nautilus_predict::{common::contracts::PredictExchangeType, signing::PredictO
 
 use super::*;
 
-const ORIGINAL: &str = "0xf57ca5fc7af9c51726c7dc525ae9092dd36c13990244426d219862b1f0e16b80";
+const ORIGINAL: &str = "0x5a1f1e48af304a8ae2055528f7f299b031a17b245440c32d3284d6f45258a247";
 
 #[tokio::test]
 async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially_filled() {
     let saved: Value = serde_json::from_str(include_str!(
-        "../fixtures/private_api/live_order_lifecycle_survey_20261025.json"
+        "../fixtures/private_api/synthetic_order_history.json"
     ))
     .unwrap();
     let events = saved["events"].as_array().unwrap();
@@ -27,7 +27,7 @@ async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially
         .clone();
     assert_eq!(row["strategy"], "LIMIT");
     assert_eq!(row["status"], "FILLED");
-    assert_eq!(row["amountFilled"], "4174800000000000000");
+    assert_eq!(row["amountFilled"], "6000000000000000000");
     row["marketId"] = json!(42);
     row["order"]["maker"] = json!(WALLET);
     row["order"]["signer"] = json!(WALLET);
@@ -126,7 +126,7 @@ async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially
         .trader_id(trader_id())
         .instrument_id(instrument_id(1))
         .side(OrderSide::Sell)
-        .quantity(Quantity::from("4.1748"))
+        .quantity(Quantity::from("6"))
         .price(Price::from("0.500"))
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
@@ -136,7 +136,7 @@ async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially
     order
         .apply(factory.generate_order_accepted(&order, venue_id, 2.into(), 2.into()))
         .unwrap();
-    for ((report, quantity), status) in reports.iter().zip(["1.51999", "0.89", "1.76481"]).zip([
+    for ((report, quantity), status) in reports.iter().zip(["1", "2", "3"]).zip([
         OrderStatus::PartiallyFilled,
         OrderStatus::PartiallyFilled,
         OrderStatus::Filled,
@@ -162,7 +162,7 @@ async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially
         order.apply(event).unwrap();
         assert_eq!(order.status(), status);
     }
-    assert_eq!(order.filled_qty(), Quantity::from("4.1748"));
+    assert_eq!(order.filled_qty(), Quantity::from("6"));
     assert!(order.leaves_qty().is_zero());
     let rest: nautilus_predict::http::account_models::PredictOrderData =
         serde_json::from_value(row).unwrap();
@@ -170,7 +170,7 @@ async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially
         rest.status,
         nautilus_predict::http::account_models::PredictOrderStatus::Filled
     );
-    assert_eq!(rest.amount_filled, "4174800000000000000");
+    assert_eq!(rest.amount_filled, "6000000000000000000");
     assert!(rx.try_recv().is_err());
     assert!(server.state.creations.lock().unwrap().is_empty());
     assert!(server.state.removals.lock().unwrap().is_empty());

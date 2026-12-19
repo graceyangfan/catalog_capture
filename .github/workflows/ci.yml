@@ -21,7 +21,7 @@ env:
   RUSTUP_TOOLCHAIN: 1.100.1
   # Immutable project fork baseline, shared with bootstrap-deps.sh.
   NAUTILUS_TRADER_REPOSITORY: graceyangfan/nautilus_trader
-  NAUTILUS_TRADER_REF: eecbf04a94484de8fab97c87d3c7d63ec418c60c
+  NAUTILUS_TRADER_REF: 5df6ca79d83cc2ef8118f09a26167767ad182342
 
 jobs:
   pre-commit:

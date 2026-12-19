@@ -251,6 +251,287 @@ pub struct PredictAuthenticatedHttpClient {
 }
 
 impl PredictAuthenticatedHttpClient {
+    /// Reads the authoritative category protocol before using a Predict protocol position ID.
+    pub async fn request_v2_market(&self, market_id: u64) -> Result<super::v2::PredictV2Market> {
+        use super::{models::PredictMarketProtocol, v2::PredictV2Market};
+        const MARKET: &str = "/v1/markets/{id}";
+        if market_id == 0 || market_id > i32::MAX as u64 {
+            return Err(Error::BadRequest("invalid Predict V2 market ID"));
+        }
+        let response = self
+            .get(MARKET, &format!("/v1/markets/{market_id}"), None::<&()>)
+            .await?;
+        let market: PredictV2Market = decode_response(MARKET, &response)?;
+        Self::validate_v2_market(market_id, &market)?;
+        if self
+            .request_category_protocol(&market.category_slug)
+            .await?
+            != PredictMarketProtocol::Predict
+        {
+            return Err(Error::BadRequest(
+                "market category is not on the Predict protocol",
+            ));
+        }
+        Ok(market)
+    }
+
+    fn validate_v2_market(market_id: u64, market: &super::v2::PredictV2Market) -> Result<()> {
+        if market.id != market_id
+            || market.category_slug.is_empty()
+            || market.fee_rate_bps > 10_000
+            || market.maker_fee_bps > 10_000
+            || market.fee_exponent == 0
+            || market.fee_exponent > 10
+            || market.decimal_precision > 18
+            || market.outcomes.len() != 2
+            || market.outcomes.iter().any(|o| o.position_id.is_zero())
+            || !market.outcomes.iter().any(|o| o.index_set == 1)
+            || !market.outcomes.iter().any(|o| o.index_set == 2)
+            || market.outcomes[0].position_id == market.outcomes[1].position_id
+        {
+            return Err(Error::BadRequest("invalid Predict V2 market metadata"));
+        }
+        Ok(())
+    }
+
+    async fn request_category_protocol(
+        &self,
+        slug: &str,
+    ) -> Result<super::models::PredictMarketProtocol> {
+        use super::models::PredictMarketProtocol;
+        const CATEGORY: &str = "/v1/categories/{slug}";
+        let mut path = nautilus_network::http::Url::parse("https://predict.fun/v1/categories/")
+            .map_err(|_| Error::BadRequest("invalid category route"))?;
+        path.path_segments_mut()
+            .map_err(|_| Error::BadRequest("invalid category route"))?
+            .pop_if_empty()
+            .push(slug);
+        #[derive(serde::Deserialize)]
+        struct Category {
+            slug: String,
+            protocol: PredictMarketProtocol,
+        }
+        let response = self.get(CATEGORY, path.path(), None::<&()>).await?;
+        let category: Category = decode_response(CATEGORY, &response)?;
+        if category.slug != slug {
+            return Err(Error::BadRequest("market category identity mismatch"));
+        }
+        Ok(category.protocol)
+    }
+
+    pub(crate) async fn request_execution_route(
+        &self,
+        market_id: u64,
+    ) -> Result<super::market_models::ExecutionMarket> {
+        use super::{market_models::ExecutionMarket, models::PredictMarketProtocol};
+        const MARKET: &str = "/v1/markets/{id}";
+        let response = self
+            .get(MARKET, &format!("/v1/markets/{market_id}"), None::<&()>)
+            .await?;
+        let raw: serde_json::Value = decode_response(MARKET, &response)?;
+        // A position ID is the V2 wire discriminator. Category identity is authoritative.
+        if raw
+            .get("outcomes")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|outcomes| {
+                outcomes
+                    .iter()
+                    .any(|outcome| outcome.get("positionId").is_some())
+            })
+        {
+            let slug = raw
+                .get("categorySlug")
+                .and_then(serde_json::Value::as_str)
+                .ok_or(Error::BadRequest("missing Predict category"))?;
+            if self.request_category_protocol(slug).await? == PredictMarketProtocol::Predict {
+                let market = decode_response(MARKET, &response)?;
+                Self::validate_v2_market(market_id, &market)?;
+                return Ok(ExecutionMarket::V2(market));
+            }
+        }
+        let market: super::market_models::PredictExecutionMarket =
+            decode_response(MARKET, &response)?;
+        if market.id != market_id || market.fee_rate_bps > 10_000 {
+            return Err(Error::BadRequest(
+                "execution market identity or fee is invalid",
+            ));
+        }
+        Ok(ExecutionMarket::Legacy(market))
+    }
+
+    /// Transmits one immutable V2 order once. Ambiguous replies require querying its hash.
+    pub async fn request_create_v2_order(
+        &self,
+        market: &super::v2::PredictV2Market,
+        request: &super::v2::PredictV2CreateOrderRequest<'_>,
+    ) -> Result<super::v2::PredictV2CreateReceipt> {
+        const ENDPOINT: &str = "/v2/orders";
+        request.validate_market(market)?;
+        let signed = request.signed();
+        let order = signed.order();
+        let now = chrono::Utc::now().timestamp().max(0) as u64;
+        if signed.environment() != self.environment()
+            || order.maker != self.account_address
+            || !market
+                .outcomes
+                .iter()
+                .any(|o| o.position_id == order.position_id)
+            || order.expiration < now.saturating_add(120)
+            || order.expiration > now.saturating_add(30 * 86400)
+        {
+            return Err(Error::BadRequest(
+                "Predict V2 order wallet, market or expiration mismatch",
+            ));
+        }
+        let response = self.post(ENDPOINT, request).await?;
+        let receipt: super::v2::PredictV2CreateReceipt = decode_response(ENDPOINT, &response)?;
+        if response.status.as_u16() != 201
+            || receipt.order_hash != signed.hash()
+            || receipt.order_id.is_zero()
+        {
+            return Err(
+                Error::decode(ENDPOINT, PredictDecodeErrorKind::InvalidAcknowledgement)
+                    .with_response_status(response.status.as_u16()),
+            );
+        }
+        Ok(receipt)
+    }
+
+    /// Reads the V2 order by hash, including terminal states and settled gross quantities.
+    pub async fn request_v2_order(&self, hash: B256) -> Result<super::v2::PredictV2OrderState> {
+        const ENDPOINT: &str = "/v2/orders/{hash}";
+        let response = self
+            .get(ENDPOINT, &format!("/v2/orders/{hash:#x}"), None::<&()>)
+            .await?;
+        let row: super::v2::PredictV2OrderState = decode_response(ENDPOINT, &response)?;
+        row.validate()?;
+        if row.hash != hash {
+            return Err(Error::decode(
+                ENDPOINT,
+                PredictDecodeErrorKind::InvalidOrderHash,
+            ));
+        }
+        Ok(row)
+    }
+
+    pub async fn request_v2_orders(
+        &self,
+        query: &super::v2::PredictV2OrdersQuery<'_>,
+    ) -> Result<PredictPage<super::v2::PredictV2OrderState>> {
+        const ENDPOINT: &str = "/v2/orders";
+        if query.first.is_some_and(|first| !(1..=150).contains(&first)) {
+            return Err(Error::BadRequest("Predict V2 page size must be 1..=150"));
+        }
+        let response = self.get(ENDPOINT, ENDPOINT, Some(query)).await?;
+        let page: PredictPage<super::v2::PredictV2OrderState> =
+            decode_page(ENDPOINT, &response, false)?;
+        for row in &page.data {
+            row.validate()?;
+        }
+        Ok(page)
+    }
+
+    /// Both removal paths preserve all four venue acknowledgement partitions.
+    pub async fn request_remove_v2_orders(
+        &self,
+        ids: &[U256],
+    ) -> Result<super::v2::PredictV2RemoveReceipt> {
+        self.remove_v2(
+            "/v2/orders/remove",
+            "ids",
+            ids.iter().map(ToString::to_string).collect(),
+        )
+        .await
+    }
+
+    pub async fn request_remove_v2_hashes(
+        &self,
+        hashes: &[B256],
+    ) -> Result<super::v2::PredictV2RemoveReceipt> {
+        self.remove_v2(
+            "/v2/orders/remove-by-hash",
+            "hashes",
+            hashes.iter().map(|hash| format!("{hash:#x}")).collect(),
+        )
+        .await
+    }
+
+    async fn remove_v2(
+        &self,
+        endpoint: &'static str,
+        field: &'static str,
+        values: Vec<String>,
+    ) -> Result<super::v2::PredictV2RemoveReceipt> {
+        if values.is_empty()
+            || values.len() > 100
+            || values
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != values.len()
+        {
+            return Err(Error::BadRequest(
+                "Predict V2 removal requires 1..=100 unique identities",
+            ));
+        }
+        let request = HashMap::from([(field, &values)]);
+        let response = self.post(endpoint, &request).await?;
+        check_response_status(endpoint, &response)?;
+        let receipt: super::v2::PredictV2RemoveReceipt = serde_json::from_slice(&response.body)
+            .map_err(|e| {
+                Error::from_json(endpoint, &e).with_response_status(response.status.as_u16())
+            })?;
+        if response.status.as_u16() != 200 {
+            return Err(
+                Error::decode(endpoint, PredictDecodeErrorKind::InvalidAcknowledgement)
+                    .with_response_status(response.status.as_u16()),
+            );
+        }
+        receipt
+            .validate(endpoint, &values)
+            .map_err(|e| e.with_response_status(response.status.as_u16()))?;
+        Ok(receipt)
+    }
+
+    /// Fee estimates are reservation inputs only; settled match fees are authoritative.
+    pub async fn request_v2_fee_estimate(
+        &self,
+        query: &super::v2::PredictV2FeeQuery,
+    ) -> Result<super::v2::PredictV2FeeEstimate> {
+        const ENDPOINT: &str = "/v2/orders/fee-estimate";
+        let response = self.get(ENDPOINT, ENDPOINT, Some(query)).await?;
+        decode_response(ENDPOINT, &response)
+    }
+
+    /// Reads settled V2 matches for the current authenticated wallet, without emitting fills.
+    pub async fn request_v2_matches(
+        &self,
+        query: &PredictMatchesQuery<'_>,
+    ) -> Result<PredictPage<super::v2::PredictV2Match>> {
+        const ENDPOINT: &str = "/v2/orders/matches";
+        if query.first.is_some_and(|first| !(1..=150).contains(&first)) {
+            return Err(Error::BadRequest("Predict V2 page size must be 1..=150"));
+        }
+        let query = PredictAccountMatchesQuery {
+            query,
+            signer_address: self.account_address,
+        };
+        let response = self.get(ENDPOINT, ENDPOINT, Some(&query)).await?;
+        let page: PredictPage<super::v2::PredictV2Match> = decode_page(ENDPOINT, &response, false)?;
+        if page.data.iter().any(|row| {
+            row.taker.signer != self.account_address
+                && !row
+                    .makers
+                    .iter()
+                    .any(|leg| leg.signer == self.account_address)
+        }) {
+            return Err(Error::BadRequest(
+                "V2 match does not belong to authenticated wallet",
+            ));
+        }
+        Ok(page)
+    }
+
     /// Reads lifecycle metadata without loading an instrument into Native.
     pub(crate) async fn request_market_definition(
         &self,
