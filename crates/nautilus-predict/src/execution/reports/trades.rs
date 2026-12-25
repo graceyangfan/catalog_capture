@@ -40,7 +40,7 @@ use crate::{
         fills::{BufferedFill, RawFillFacts, SharedFillEvidence},
         parse::{execution_price, settlement_trade_id},
     },
-    http::account_models::{PredictFeeType, PredictMatchData},
+    http::account_models::PredictMatchData,
 };
 
 pub(in crate::execution) fn fill_report_task(
@@ -542,7 +542,7 @@ pub(in crate::execution) fn prepare_match_reports<O: context::OrderView>(
                     "Predict order hash has contradictory instrument or side identities"
                 );
             }
-            let commission = parse::fill_commission(
+            let (commission, quantity_commission) = parse::fill_commissions(
                 leg.fee.amount,
                 leg.fee.fee_type,
                 amount,
@@ -590,10 +590,7 @@ pub(in crate::execution) fn prepare_match_reports<O: context::OrderView>(
                 ts_init,
                 None,
             );
-            if leg.fee.fee_type == PredictFeeType::Shares && !leg.fee.amount.is_zero() {
-                report.quantity_commission =
-                    Some(crate::common::parse::exact_wei_quantity(leg.fee.amount)?);
-            }
+            report.quantity_commission = quantity_commission;
             let mut report = BufferedFill {
                 report,
                 raw: RawFillFacts {

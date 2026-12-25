@@ -7,10 +7,9 @@
 //! Predict fee-equivalent estimates through Nautilus' existing FeeModel interface.
 //! Reported settlement fees remain authoritative. This model does not adjust share inventory.
 
-use nautilus_execution::models::fee::FeeModel;
 use nautilus_model::{
     enums::LiquiditySide,
-    fees::{MakerTakerFeeRates, MakerTakerFeeSchedule},
+    fees::{FeeModel, MakerTakerFeeRates, MakerTakerFeeSchedule},
     identifiers::InstrumentId,
     instruments::{Instrument, InstrumentAny},
     orders::{Order, OrderAny},
@@ -98,6 +97,7 @@ impl FeeModel for PredictFeeModel {
         fill_quantity: Quantity,
         fill_px: Price,
         instrument: &InstrumentAny,
+        _underlying_px: Option<Price>,
     ) -> anyhow::Result<Money> {
         anyhow::ensure!(
             order.instrument_id() == instrument.id(),

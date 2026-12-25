@@ -28,23 +28,21 @@ when you intentionally develop against a different Nautilus checkout.
 
 | Catalog Capture | Nautilus Trader ref |
 |-----------------|---------------------|
-| Current source | `5df6ca79d83cc2ef8118f09a26167767ad182342` |
+| Current source | `5463c7340e652c65c9821fed8e8be088e8c48775` |
 
 Fork repository: [graceyangfan/nautilus_trader](https://github.com/graceyangfan/nautilus_trader),
-branch `codex/quantity-commission-live`. CI checks out the immutable commit above.
+branch `codex/quantity-commission-develop-32da20f64`. CI checks out the immutable commit above.
 
 ## Dependency contract
 
 `NAUTILUS_TRADER_REF` in `.github/workflows/ci.yml` and `scripts/bootstrap-deps.sh`
-select the same immutable project-fork commit. It merges official develop with
-inventory-unit commissions, exact gross execution quantities and opt-in
-unresolved command retention. Predict uses the fork APIs directly. Execution
-report reconciliation and pending-order closure use the official develop flow.
-The current pin includes official develop `234e8ebb14d989a14d64e2db9e138519d5269c75`
-(NautilusTrader 0.71.0).
-Hyperliquid instrument-request completion and partial metadata refreshes use the
-official implementation; the fork no longer carries separate patches for them.
-Binance book replay timestamp ordering also follows official develop.
+select the same immutable fork commit based on official develop
+`32da20f640e4b52829265c56e9db6e7b46fa488f` (NautilusTrader 0.71.0).
+Predict uses inventory-unit commissions, exact gross execution quantities and
+opt-in retention of unresolved commands directly. The fork also negotiates
+WebSocket per-message compression. Execution report reconciliation,
+pending-order closure, Hyperliquid metadata refreshes and Binance book replay
+ordering follow official develop.
 
 See [quantity commissions](../reference/quantity-commission.md) for supported
 account/fee semantics and [validation](../reference/predict-validation.md) for checks.

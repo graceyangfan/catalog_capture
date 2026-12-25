@@ -284,7 +284,7 @@ impl PredictExecutionClient {
         );
         anyhow::ensure!(
             self.config.account_state_mode == PredictAccountStateMode::Reported
-                && self.core.is_connected()
+                && self.core.session_established()
                 && !self.tasks.cancellation_token().is_cancelled(),
             "Predict reported execution session is not connected"
         );

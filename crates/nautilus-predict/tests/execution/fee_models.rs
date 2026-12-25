@@ -35,6 +35,7 @@ fn predict_fee_model_matches_official_curve_through_native_handle() {
                             Quantity::from(100),
                             Price::from(price),
                             &instrument,
+                            None,
                         )
                         .unwrap();
                     assert_eq!(result.currency, Currency::USDT());
@@ -121,14 +122,21 @@ fn unknown_liquidity_and_invalid_fee_context_are_errors_not_free_trades() {
                 &order,
                 Quantity::from(100),
                 Price::from("0.500"),
-                &instrument
+                &instrument,
+                None,
             )
             .is_err()
     );
     let wrong = InstrumentAny::BinaryOption(super::instrument(2));
     assert!(
         model
-            .get_commission(&order, Quantity::from(100), Price::from("0.500"), &wrong)
+            .get_commission(
+                &order,
+                Quantity::from(100),
+                Price::from("0.500"),
+                &wrong,
+                None
+            )
             .is_err()
     );
     for price in ["0.000", "1.000"] {

@@ -1109,7 +1109,7 @@ impl crate::execution::PredictExecutionClient {
         );
         anyhow::ensure!(
             self.config.account_state_mode == PredictAccountStateMode::Reported
-                && self.core.is_connected()
+                && self.core.session_established()
                 && self.tasks.is_open(),
             "Predict reported account client generation is not active"
         );

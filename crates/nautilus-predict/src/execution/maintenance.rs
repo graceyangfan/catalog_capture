@@ -218,7 +218,7 @@ impl PredictExecutionClient {
                 if !healthy.load(Ordering::Acquire) {
                     // The wallet worker can end while the BSC observer and authenticated
                     // REST client still belong to this generation. Drain original-order reads.
-                    if observe_chain && core.is_connected() {
+                    if observe_chain && core.session_established() {
                         dispatch_order_queries(
                             &core,
                             &pending,

@@ -4,7 +4,7 @@
 #
 #  Policy:
 #    1. Prefer an existing local checkout (NAUTILUS_TRADER_PATH or ../nautilus_trader_quantity_commission).
-#    2. If missing, clone https://github.com/graceyangfan/nautilus_trader (default: codex/quantity-commission-live).
+#    2. If missing, clone https://github.com/graceyangfan/nautilus_trader (default: codex/quantity-commission-develop-32da20f64).
 #
 #  Cargo.toml path deps always expect ../nautilus_trader_quantity_commission relative to this repo. If you point
 #  NAUTILUS_TRADER_PATH elsewhere, this script creates/updates a sibling symlink so builds work.
@@ -21,10 +21,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SIBLING_PATH="$(cd "${REPO_ROOT}/.." && pwd)/nautilus_trader_quantity_commission"
 
 UPSTREAM_URL="${NAUTILUS_TRADER_URL:-https://github.com/graceyangfan/nautilus_trader.git}"
-CLONE_BRANCH="${NAUTILUS_TRADER_BRANCH:-codex/quantity-commission-live}"
+CLONE_BRANCH="${NAUTILUS_TRADER_BRANCH:-codex/quantity-commission-develop-32da20f64}"
 
 # Keep default pin in sync with .github/workflows/ci.yml (NAUTILUS_TRADER_REF).
-CI_PIN_DEFAULT="5df6ca79d83cc2ef8118f09a26167767ad182342"
+CI_PIN_DEFAULT="5463c7340e652c65c9821fed8e8be088e8c48775"
 NAUTILUS_TRADER_REF="${NAUTILUS_TRADER_REF:-${CI_PIN_DEFAULT}}"
 
 PIN_CI=0
@@ -47,7 +47,7 @@ Options:
 Environment:
   NAUTILUS_TRADER_PATH    Existing checkout to use (symlink to sibling if needed)
   NAUTILUS_TRADER_URL     Clone URL (default: graceyangfan/nautilus_trader)
-  NAUTILUS_TRADER_BRANCH  Branch when cloning (default: codex/quantity-commission-live)
+  NAUTILUS_TRADER_BRANCH  Branch when cloning (default: codex/quantity-commission-develop-32da20f64)
   NAUTILUS_TRADER_REF     Git rev for --pin-ci (default: CI pin)
 EOF
 }
@@ -151,6 +151,9 @@ maybe_pin() {
     return 0
   fi
   [[ -d "${path}/.git" ]] || die "cannot --pin-ci: not a git checkout: ${path}"
+  if [[ "$(git -C "${path}" rev-parse HEAD)" == "${NAUTILUS_TRADER_REF}" ]]; then
+    return 0
+  fi
   log "checking out pin NAUTILUS_TRADER_REF=${NAUTILUS_TRADER_REF}"
   (
     cd "${path}"

@@ -331,20 +331,16 @@ fn private_replay() -> serde_json::Value {
     for fill in &mut reports {
         fill.raw.fee = fill.raw.gross_shares / U256::from(50);
         fill.raw.fee_type = PredictFeeType::Shares;
-        fill.report.commission = crate::execution::parse::fill_commission(
-            fill.raw.fee,
-            fill.raw.fee_type,
-            fill.raw.gross_shares,
-            nautilus_model::enums::OrderSide::Buy,
-            nautilus_model::enums::LiquiditySide::Taker,
-            true,
-        )
-        .unwrap();
-
-        {
-            fill.report.quantity_commission =
-                Some(crate::common::parse::exact_wei_quantity(fill.raw.fee).unwrap());
-        }
+        (fill.report.commission, fill.report.quantity_commission) =
+            crate::execution::parse::fill_commissions(
+                fill.raw.fee,
+                fill.raw.fee_type,
+                fill.raw.gross_shares,
+                nautilus_model::enums::OrderSide::Buy,
+                nautilus_model::enums::LiquiditySide::Taker,
+                true,
+            )
+            .unwrap();
     }
     let mut evidence = FillEvidence::default();
     evidence

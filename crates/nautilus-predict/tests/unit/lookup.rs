@@ -730,6 +730,7 @@ fn native_command_feedback_updates_views_without_redundant_resource_refresh() {
         UnixNanos::from(3),
         false,
         Some(hash),
+        None,
     );
     pending.causation_id = Some(command_id);
     let pending = OrderEventAny::PendingUpdate(pending);
@@ -2591,7 +2592,7 @@ fn check_closed_owner_recovery(chain_only: bool) {
     client.wallet_epoch = Some(Arc::new(std::sync::atomic::AtomicU64::new(0)));
     if chain_only {
         client.config.bsc_ws_url = Some("wss://rpc.invalid".into());
-        client.core.set_connected();
+        client.core.set_session_established();
     }
     client.healthy.store(!chain_only, Ordering::Release);
     let own = order(true);

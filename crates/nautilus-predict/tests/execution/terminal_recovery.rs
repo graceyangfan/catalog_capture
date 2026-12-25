@@ -76,6 +76,7 @@ fn pending(order: &OrderAny, status: OrderStatus) -> OrderEventAny {
             1_500_000.into(),
             false,
             order.venue_order_id(),
+            None,
         )),
         _ => panic!("expected pending command"),
     }

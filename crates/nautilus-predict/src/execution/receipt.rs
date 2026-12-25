@@ -297,6 +297,14 @@ impl Receipt {
             PredictFeeType::Collateral
         };
         let now = ctx.clock.get_time_ns();
+        let (commission, quantity_commission) = parse::fill_commissions(
+            fee,
+            fee_type,
+            gross,
+            side,
+            LiquiditySide::Taker,
+            ctx.allow_share_fees,
+        )?;
         let mut report = FillReport::new(
             ctx.account,
             order.instrument_id(),
@@ -305,14 +313,7 @@ impl Receipt {
             side,
             exact_wei_quantity(gross)?,
             parse::execution_price(exact_wei(price)?, def.instrument.price_precision())?,
-            parse::fill_commission(
-                fee,
-                fee_type,
-                gross,
-                side,
-                LiquiditySide::Taker,
-                ctx.allow_share_fees,
-            )?,
+            commission,
             LiquiditySide::Taker,
             Some(order.client_order_id()),
             None,
@@ -320,9 +321,7 @@ impl Receipt {
             now,
             None,
         );
-        if fee_type == PredictFeeType::Shares && !fee.is_zero() {
-            report.quantity_commission = Some(exact_wei_quantity(fee)?);
-        }
+        report.quantity_commission = quantity_commission;
         let mut fill = BufferedFill {
             report,
             raw: RawFillFacts {

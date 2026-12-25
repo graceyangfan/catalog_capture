@@ -10,7 +10,7 @@ description = "NautilusTrader Predict market-data adapter and private API primit
 [features]
 default = ["high-precision", "live"]
 # Fee estimates can be used by Sandbox without enabling private execution.
-fee-model = ["dep:nautilus-execution"]
+fee-model = []
 # Private authentication is opt-in; capture builds retain their existing feature graph.
 execution = [
   "live",
@@ -43,15 +43,17 @@ high-precision = [
 ]
 
 [dependencies]
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"], optional = true }
+tokio-tungstenite = { version = "0.30", features = [
+  "rustls-tls-webpki-roots",
+], optional = true }
 indexmap = { version = "2", optional = true }
-nautilus-execution = { path = "../../../nautilus_trader_quantity_commission/crates/execution", default-features = false, optional = true }
+nautilus-execution = { workspace = true, optional = true }
 ahash = { workspace = true, optional = true }
-alloy = { version = "2.5.0", default-features = false, features = [
+alloy = { version = "2.8.0", default-features = false, features = [
   "signer-local",
   "sol-types",
 ], optional = true }
-alloy-primitives = { version = "1.7.3", default-features = false, features = [
+alloy-primitives = { version = "1.8.1", default-features = false, features = [
   "serde",
 ], optional = true }
 futures-util = { workspace = true, optional = true }
@@ -89,7 +91,7 @@ nautilus-infrastructure = { path = "../../../nautilus_trader_quantity_commission
 tokio = { workspace = true, features = ["process"] }
 nautilus-trading = { path = "../../../nautilus_trader_quantity_commission/crates/trading", default-features = false }
 nautilus-model = { workspace = true, features = ["test-support"] }
-nautilus-execution = { path = "../../../nautilus_trader_quantity_commission/crates/execution", default-features = false }
+nautilus-execution.workspace = true
 nautilus-portfolio = { path = "../../../nautilus_trader_quantity_commission/crates/portfolio", default-features = false }
 axum.workspace = true
 criterion = { package = "codspeed-criterion-compat", version = "5.0.2", default-features = false, features = [

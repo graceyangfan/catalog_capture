@@ -1068,6 +1068,7 @@ async fn native_batch_modify_fanout_resolves_each_pending_update_without_writes(
             OBSERVED.into(),
             false,
             Some(venue_id),
+            None,
         );
         pending.causation_id = Some(command_id);
         order.apply(OrderEventAny::PendingUpdate(pending)).unwrap();

@@ -616,7 +616,7 @@ fn account_query_during_active_collection_retains_request_without_spawning() {
     use nautilus_common::{clients::ExecutionClient, messages::execution::QueryAccount};
     let mut f = Fixture::new(1000, 0);
     f.watch(&[]);
-    f.client.core.set_connected();
+    f.client.core.set_session_established();
     f.client
         .account_refresh_required
         .store(true, Ordering::Release);
@@ -814,7 +814,7 @@ fn unresolved_commands_do_not_prevent_account_refresh() {
                 .unwrap()
                 .insert(order.client_order_id(), UUID4::new());
         }
-        f.client.core.set_connected();
+        f.client.core.set_session_established();
         f.client.healthy.store(true, Ordering::Release);
         f.client
             .account_refresh_required

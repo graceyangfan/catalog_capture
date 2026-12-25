@@ -587,7 +587,7 @@ pub(in crate::execution) fn position_report_task(
 impl PredictExecutionClient {
     pub(in crate::execution) fn query_order_command(&self, cmd: &QueryOrder) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.core.is_connected() && self.tasks.is_open(),
+            self.core.session_established() && self.tasks.is_open(),
             "Predict order query requires an active client generation"
         );
         let cache = self.core.cache();
@@ -835,7 +835,7 @@ impl PredictExecutionClient {
         lookback_mins: Option<u64>,
     ) -> anyhow::Result<Option<ExecutionMassStatus>> {
         anyhow::ensure!(
-            self.core.is_connected(),
+            self.core.session_established(),
             "Predict mass status requires an active client generation"
         );
         // The native lookback scopes unknown fill history, never current orders/holdings.
@@ -862,7 +862,7 @@ impl PredictExecutionClient {
             .await?;
         anyhow::ensure!(
             !cancellation.is_cancelled()
-                && self.core.is_connected()
+                && self.core.session_established()
                 && self
                     .wallet_epoch
                     .as_ref()

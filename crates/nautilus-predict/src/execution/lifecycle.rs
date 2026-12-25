@@ -50,7 +50,7 @@ impl PredictExecutionClient {
     }
     pub(super) fn stop_impl(&mut self) -> anyhow::Result<()> {
         self.instrument_subscription.take();
-        if self.core.is_connected()
+        if self.core.session_established()
             && !self
                 .account_orders
                 .lock()
@@ -60,7 +60,7 @@ impl PredictExecutionClient {
             self.account_refresh_required.store(true, Ordering::Release);
         }
         self.healthy.store(false, Ordering::Release);
-        self.core.set_disconnected();
+        self.core.clear_session_established();
         self.core.set_stopped();
         self.tasks.begin_shutdown();
         self.stop_maintenance_timer();
@@ -713,7 +713,7 @@ impl PredictExecutionClient {
         match task {
             Ok(task) => {
                 self.stream_task = Some(task);
-                self.core.set_connected();
+                self.core.set_session_established();
                 setup_guard.disarm();
                 Ok(())
             }

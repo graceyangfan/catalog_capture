@@ -321,7 +321,7 @@ impl Drop for PredictExecutionClient {
 #[async_trait(?Send)]
 impl ExecutionClient for PredictExecutionClient {
     fn is_connected(&self) -> bool {
-        self.core.is_connected()
+        self.core.session_established()
             && self.healthy.load(Ordering::Acquire)
             && self
                 .wallet_auth

@@ -1533,6 +1533,7 @@ async fn unchanged_command_feedback_does_not_restart_an_inflight_account_collect
         UnixNanos::from(300),
         false,
         order.venue_order_id(),
+        None,
     );
     pending.causation_id = Some(command_id);
     engine.process(&OrderEventAny::PendingUpdate(pending));

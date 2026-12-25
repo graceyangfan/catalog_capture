@@ -753,16 +753,14 @@ pub(super) fn parse_wallet_report_with_registration(
                     anyhow::anyhow!("Predict commission requires rounding at native precision")
                 })?;
             }
-            let commission = if is_v2 {
+            let (commission, quantity_commission) = if is_v2 {
                 anyhow::ensure!(
                     fee_type == PredictFeeType::Collateral,
                     "Predict V2 wallet fee must be in USDT"
                 );
-                let amount = exact_wei(fee_amount)?
-                    .round_dp(u32::from(nautilus_model::types::fixed::FIXED_PRECISION));
-                Money::from_decimal_exact(amount, Currency::USDT())?
+                (collateral_commission(fee_amount)?, None)
             } else {
-                fill_commission(
+                fill_commissions(
                     fee_amount,
                     fee_type,
                     fill.executed_size_wei,
@@ -826,10 +824,7 @@ pub(super) fn parse_wallet_report_with_registration(
                 ts_init,
                 None,
             );
-            if fee_type == PredictFeeType::Shares && !fee_amount.is_zero() {
-                report.quantity_commission =
-                    Some(crate::common::parse::exact_wei_quantity(fee_amount)?);
-            }
+            report.quantity_commission = quantity_commission;
             Ok(Some(ExecutionReport::Fill(Box::new(report))))
         }
         kind => {
@@ -1235,14 +1230,14 @@ pub(super) fn validate_native_fill(
     Ok(())
 }
 
-pub(super) fn fill_commission(
+pub(super) fn fill_commissions(
     fee: U256,
     asset: PredictFeeType,
     gross: U256,
     side: OrderSide,
     liquidity: LiquiditySide,
     allow_share_fees: bool,
-) -> anyhow::Result<Money> {
+) -> anyhow::Result<(Money, Option<Quantity>)> {
     anyhow::ensure!(
         liquidity != LiquiditySide::Maker || fee.is_zero(),
         "Predict maker fill carries an unexpected nonzero fee"
@@ -1256,8 +1251,15 @@ pub(super) fn fill_commission(
             allow_share_fees,
             "Predict share fee requires a reported cash account without calculated balances"
         );
-        return Ok(Money::zero(Currency::USDT()));
+        return Ok((
+            Money::zero(Currency::USDT()),
+            Some(crate::common::parse::exact_wei_quantity(fee)?),
+        ));
     }
+    Ok((collateral_commission(fee)?, None))
+}
+
+fn collateral_commission(fee: U256) -> anyhow::Result<Money> {
     let amount = exact_wei(fee)?.round_dp(u32::from(nautilus_model::types::fixed::FIXED_PRECISION));
     Ok(Money::from_decimal_exact(amount, Currency::USDT())?)
 }
