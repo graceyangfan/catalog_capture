@@ -14,18 +14,15 @@ fn quote_buy(outcome: u8, tif: TimeInForce, value: &str) -> OrderAny {
         false,
         false,
     );
-    factory.market(
-        instrument_id(outcome),
-        OrderSide::Buy,
-        Quantity::from(value),
-        Some(tif),
-        None,
-        Some(true),
-        None,
-        None,
-        None,
-        Some(ClientOrderId::new("MARKET-VALUE-001")),
-    )
+    factory
+        .market()
+        .instrument_id(instrument_id(outcome))
+        .order_side(OrderSide::Buy)
+        .quantity(Quantity::from(value))
+        .time_in_force(tif)
+        .quote_quantity(true)
+        .client_order_id(ClientOrderId::new("MARKET-VALUE-001"))
+        .call()
 }
 
 fn command(order: &OrderAny, price: &str, bps: u32) -> SubmitOrder {
@@ -124,6 +121,7 @@ async fn native_quote_buy_normalizes_before_post_and_recovers_zero_fill() {
                     None,
                     UUID4::new(),
                     UnixNanos::from(OBSERVED),
+                    None,
                     None,
                     None,
                 ))
@@ -280,18 +278,15 @@ struct QuoteBuyer {
 impl nautilus_common::actor::DataActor for QuoteBuyer {
     fn on_start(&mut self) -> anyhow::Result<()> {
         use nautilus_trading::Strategy;
-        let order = self.order().market(
-            instrument_id(1),
-            OrderSide::Buy,
-            Quantity::from(2),
-            Some(TimeInForce::Fok),
-            None,
-            Some(true),
-            None,
-            None,
-            None,
-            None,
-        );
+        let order = self
+            .order()
+            .market()
+            .instrument_id(instrument_id(1))
+            .order_side(OrderSide::Buy)
+            .quantity(Quantity::from(2))
+            .time_in_force(TimeInForce::Fok)
+            .quote_quantity(true)
+            .call();
         self.submit_order(
             order,
             None,
@@ -469,6 +464,7 @@ async fn restored_normalization_cannot_loosen_original_quote_budget() {
                 None,
                 None,
                 false,
+                None,
             ),
         ))
         .unwrap();

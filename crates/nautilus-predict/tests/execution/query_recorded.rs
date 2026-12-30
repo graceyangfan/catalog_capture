@@ -75,7 +75,7 @@ async fn replay() -> Value {
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     order
-        .apply(factory.generate_order_submitted(&order, UnixNanos::from(10u64)))
+        .apply(factory.generate_order_submitted(&order, UnixNanos::from(10u64), None))
         .unwrap();
     order
         .apply(factory.generate_order_accepted(
@@ -83,6 +83,7 @@ async fn replay() -> Value {
             VenueOrderId::new(format!("{hash:#x}")),
             UnixNanos::from(100u64),
             UnixNanos::from(100u64),
+            None,
         ))
         .unwrap();
     cache
@@ -108,6 +109,7 @@ async fn replay() -> Value {
                 current.venue_order_id(),
                 UUID4::new(),
                 UnixNanos::from(OBSERVED),
+                None,
                 None,
                 None,
             ))

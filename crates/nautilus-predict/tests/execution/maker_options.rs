@@ -214,24 +214,18 @@ impl nautilus_common::actor::DataActor for ReceiptSubscriber {
             None,
         );
         if self.active {
-            let order = self.order().limit(
-                instrument_id(1),
-                OrderSide::Buy,
-                Quantity::from(100),
-                Price::from("0.010"),
-                Some(nautilus_model::enums::TimeInForce::Gtc),
-                None,
-                Some(true),
-                Some(false),
-                Some(false),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
+            let order = self
+                .order()
+                .limit()
+                .instrument_id(instrument_id(1))
+                .order_side(OrderSide::Buy)
+                .quantity(Quantity::from(100))
+                .price(Price::from("0.010"))
+                .time_in_force(nautilus_model::enums::TimeInForce::Gtc)
+                .post_only(true)
+                .reduce_only(false)
+                .quote_quantity(false)
+                .call();
             self.submit_order(
                 order,
                 None,

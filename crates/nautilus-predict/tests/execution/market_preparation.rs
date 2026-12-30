@@ -414,6 +414,7 @@ async fn reconnect_reuses_valid_parameters_while_account_refresh_is_suspended() 
             OBSERVED.into(),
             None,
             None,
+            None,
         ))
         .unwrap();
     exit_orders::barrier("cash RPC remains suspended", || {
@@ -482,6 +483,7 @@ async fn authenticated_reconnect_is_connected_while_account_refresh_is_suspended
             account_id(),
             UUID4::new(),
             OBSERVED.into(),
+            None,
             None,
             None,
         ))

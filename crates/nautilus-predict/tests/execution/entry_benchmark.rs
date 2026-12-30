@@ -30,12 +30,12 @@ fn retain_orders(cache: &Rc<RefCell<Cache>>, retained: usize) {
             .quantity(Quantity::from(100))
             .price(Price::from("0.010"))
             .build();
-        old.apply(factory.generate_order_submitted(&old, 1.into()))
+        old.apply(factory.generate_order_submitted(&old, 1.into(), None))
             .unwrap();
         let hash = VenueOrderId::new(format!("0x{:064x}", n + 1));
-        old.apply(factory.generate_order_accepted(&old, hash, 2.into(), 2.into()))
+        old.apply(factory.generate_order_accepted(&old, hash, 2.into(), 2.into(), None))
             .unwrap();
-        old.apply(factory.generate_order_canceled(&old, Some(hash), 3.into(), 3.into()))
+        old.apply(factory.generate_order_canceled(&old, Some(hash), 3.into(), 3.into(), None))
             .unwrap();
         cache
             .borrow_mut()
@@ -435,6 +435,7 @@ pub(crate) fn wallet_dispatch(c: &mut Criterion) {
                                 Some(status.venue_order_id),
                                 status.ts_last,
                                 status.ts_init,
+                                None,
                             );
                             engine.process(black_box(&event));
                         } else {
@@ -572,6 +573,7 @@ async fn registration_case(
                 account_id(),
                 UUID4::new(),
                 OBSERVED.into(),
+                None,
                 None,
                 None,
             ))

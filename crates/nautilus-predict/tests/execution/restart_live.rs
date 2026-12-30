@@ -731,6 +731,7 @@ fn second_query(engine: &Rc<RefCell<ExecutionEngine>>, order: &OrderAny) {
             get_atomic_clock_realtime().get_time_ns(),
             None,
             None,
+            None,
         ))
         .unwrap();
 }

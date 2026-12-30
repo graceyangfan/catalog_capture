@@ -12,30 +12,31 @@
 //  limitations under the License.
 // -------------------------------------------------------------------------------------------------
 
-//! Binary endpoints absent from upstream. Books and trades use upstream wire models/parsers.
+//! Lighter event discovery with Up/Down oracle enrichment and stable catalog identifiers.
 use std::collections::HashMap;
 
 use anyhow::Context;
 use nautilus_core::{Params, UnixNanos};
-use nautilus_model::{
-    enums::AssetClass,
-    identifiers::Symbol,
-    instruments::Instrument,
-    instruments::{BinaryOption, InstrumentAny},
-    types::{Currency, Money, Price, Quantity},
+use nautilus_lighter::{
+    common::symbol::MarketRegistry,
+    http::{
+        models::{LighterEvent, LighterEvents},
+        parse::parse_binary_option_events_instruments,
+        query::LighterEventsQuery,
+    },
 };
+use nautilus_model::instruments::{Instrument, InstrumentAny};
 use nautilus_network::http::{
     HttpClient, HttpRedirectPolicy, Method, create_standard_nautilus_headers,
 };
-use rust_decimal::Decimal;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::json;
 use ustr::Ustr;
 
 use crate::{
-    common::{instrument_id, oracle_price},
+    common::{instrument_id, market_index, oracle_price},
     config::LighterBinaryDataClientConfig,
-    models::{BinaryEvent, BinaryMarket, MarketContext, OraclePoint},
+    models::{BinaryMetadata, MarketContext, OraclePoint},
 };
 
 #[derive(Debug, Clone)]
@@ -61,13 +62,17 @@ impl LighterBinaryHttpClient {
                 .build()?,
         })
     }
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
+    async fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &impl serde::Serialize,
+    ) -> anyhow::Result<T> {
         let response = self
             .client
-            .request(
+            .request_with_params(
                 Method::GET,
                 format!("{}{path}", self.base_url),
-                None,
+                Some(query),
                 None,
                 None,
                 None,
@@ -79,9 +84,17 @@ impl LighterBinaryHttpClient {
             "Lighter binary HTTP {} for {path}",
             response.status.as_u16()
         );
-        let value: Value = serde_json::from_slice(&response.body)?;
-        anyhow::ensure!(value["code"] == 200, "Lighter binary API error: {value}");
-        serde_json::from_value(value).context("invalid Lighter binary response")
+        #[derive(serde::Deserialize)]
+        struct Status {
+            code: i32,
+        }
+        let status: Status = serde_json::from_slice(&response.body)?;
+        anyhow::ensure!(
+            status.code == 200,
+            "Lighter binary API error {} for {path}",
+            status.code
+        );
+        serde_json::from_slice(&response.body).context("invalid Lighter binary response")
     }
     pub async fn load_markets(
         &self,
@@ -92,69 +105,70 @@ impl LighterBinaryHttpClient {
         let mut contexts = Vec::new();
         for id in ids {
             // One explicit filter avoids cursor truncation when many recurring events are live.
-            let response: Value = self
-                .get(&format!("/events?market_ids={id}&limit=50"))
-                .await?;
-            let events: Vec<BinaryEvent> = serde_json::from_value(response["events"].clone())?;
-            let mut matches = events.into_iter().flat_map(|event| {
+            let market_id = market_index(*id)?;
+            let query = LighterEventsQuery {
+                market_ids: vec![market_id],
+                limit: Some(50),
+                ..Default::default()
+            };
+            let response: LighterEvents = self.get("/events", &query).await?;
+            let mut matches = response.events.into_iter().filter(|event| {
                 event
                     .order_books
-                    .clone()
-                    .into_iter()
-                    .filter(move |m| m.market_id == *id)
-                    .map(move |m| (event.clone(), m))
+                    .iter()
+                    .any(|book| book.order_book.market_id == market_id)
             });
-            let (event, market) = matches
+            let event = matches
                 .next()
                 .context(format!("binary market {id} not returned by /events"))?;
             anyhow::ensure!(matches.next().is_none(), "ambiguous event for market {id}");
-            contexts.push(
-                self.build_context(event, market, *id, None, false, now)
-                    .await?,
-            );
+            contexts.push(self.build_context(event, *id, None, false, now).await?);
         }
-        let mut sources = HashMap::new();
-        for context in &contexts {
-            if let Some(previous) = sources.insert(context.source.channel(), &context.source) {
-                anyhow::ensure!(
-                    previous == &context.source,
-                    "one oracle wire channel has competing provider/feed identities"
-                );
-            }
-        }
-        for (i, context) in contexts.iter().enumerate() {
-            anyhow::ensure!(
-                contexts[..i]
-                    .iter()
-                    .all(|other| other.source.channel() != context.source.channel()
-                        || other.source == context.source),
-                "conflicting Lighter oracle providers on one physical channel"
-            );
-        }
+        validate_sources(&contexts)?;
         Ok(contexts)
     }
     async fn build_context(
         &self,
-        event: BinaryEvent,
-        market: BinaryMarket,
+        mut event: LighterEvent,
         id: u64,
         previous: Option<&MarketContext>,
         allow_pending: bool,
         now: UnixNanos,
     ) -> anyhow::Result<MarketContext> {
+        let market_id = market_index(id)?;
+        event
+            .order_books
+            .retain(|book| book.order_book.market_id == market_id);
         anyhow::ensure!(
-            market.market_type == "binary_options",
-            "market {id} is not binary"
+            event.order_books.len() == 1,
+            "expected one book for market {id}"
         );
+        let market = &event.order_books[0].order_book;
+        let start_ms = u64::try_from(event.start_at)?;
         anyhow::ensure!(
-            event.start_at.is_multiple_of(1000) && event.end_at > event.start_at,
-            "invalid binary observation window"
+            start_ms.is_multiple_of(1000)
+                && event.end_at > event.start_at
+                && market.end_timestamp == Some(event.end_at),
+            "invalid or inconsistent binary observation window for market {id}"
         );
+        let metadata: BinaryMetadata = serde_json::from_value(event.metadata.clone())?;
+        let is_frozen = market.is_frozen.unwrap_or(false);
+
+        // Use a short-lived registry so retired markets do not accumulate across rotations.
+        let mut instruments = parse_binary_option_events_instruments(
+            &MarketRegistry::new(),
+            std::slice::from_ref(&event),
+            None,
+            now,
+        )?;
+        let Some(InstrumentAny::BinaryOption(mut binary)) = instruments.pop() else {
+            anyhow::bail!("upstream rejected Lighter binary book for market {id}");
+        };
         for token in [
-            &event.metadata.oracle.symbol,
-            &event.metadata.oracle.duration,
-            &event.metadata.oracle.provider,
-            &event.metadata.oracle.feed_id,
+            &metadata.oracle.symbol,
+            &metadata.oracle.duration,
+            &metadata.oracle.provider,
+            &metadata.oracle.feed_id,
         ] {
             anyhow::ensure!(
                 !token.is_empty()
@@ -165,32 +179,67 @@ impl LighterBinaryHttpClient {
             );
         }
         anyhow::ensure!(
-            event.metadata.market_id == id && event.metadata.kind == "updown",
+            metadata.market_id == id && metadata.kind == "updown",
             "event metadata does not identify the requested Up/Down market"
         );
-        let start = event.start_at / 1000;
+        let start = start_ms / 1000;
         anyhow::ensure!(
-            allow_pending || event.start_at <= now.as_u64() / 1_000_000,
+            allow_pending || start_ms <= now.as_u64() / 1_000_000,
             "fixed capture requires an observation window which has started (market {id})"
         );
+
+        // Keep a narrow, stable catalog schema and omit operator/account metadata.
         let mut info = indexmap::IndexMap::new();
+        info.insert(
+            "upstream_instrument_id".into(),
+            json!(binary.id.to_string()),
+        );
+        let upstream = binary
+            .info
+            .as_ref()
+            .context("missing Lighter book metadata")?;
+        for key in [
+            "status",
+            "settlement_type",
+            "settlement_cap",
+            "full_payout",
+            "default_price",
+            "taker_delay_ms",
+        ] {
+            if let Some(value) = upstream.get(key) {
+                info.insert(key.into(), value.clone());
+            }
+        }
+        if let Some(old) = previous {
+            anyhow::ensure!(
+                old.start_secs == start && old.source == metadata.oracle,
+                "oracle identity or observation start changed for active market {id}"
+            );
+        }
         let previous_price = previous
-            .filter(|old| old.start_secs == start && old.source == event.metadata.oracle)
             .and_then(|old| old.instrument.info())
             .and_then(|info| info.get("start_price"))
             .cloned();
         let price = if previous_price.is_some() {
             previous_price
-        } else if event.start_at <= now.as_u64() / 1_000_000 {
-            let path = format!(
-                "/upDownCandles?symbol={}&duration={}&resolution=1s&start_timestamp={start}&end_timestamp={start}&limit=1",
-                event.metadata.oracle.symbol, event.metadata.oracle.duration,
-            );
-            let response: Value = self.get(&path).await?;
-            let points: Vec<OraclePoint> = serde_json::from_value(response["candles"].clone())?;
-            let point = points
+        } else if start_ms <= now.as_u64() / 1_000_000 {
+            let query = [
+                ("symbol", metadata.oracle.symbol.clone()),
+                ("duration", metadata.oracle.duration.clone()),
+                ("resolution", "1s".into()),
+                ("start_timestamp", start.to_string()),
+                ("end_timestamp", start.to_string()),
+                ("limit", "1".into()),
+            ];
+            #[derive(serde::Deserialize)]
+            struct Candles {
+                candles: Vec<OraclePoint>,
+            }
+            let response: Candles = self.get("/upDownCandles", &query).await?;
+            let point = response
+                .candles
                 .iter()
-                .find(|p| p.timestamp == start && event.metadata.oracle.validates(p));
+                .find(|p| p.timestamp == start && metadata.oracle.validates(p));
             point
                 .map(|p| oracle_price(p.close).map(|price| json!(price.to_string())))
                 .transpose()?
@@ -210,67 +259,31 @@ impl LighterBinaryHttpClient {
         info.insert("event_id".into(), json!(event.event_id));
         info.insert(
             "underlying_market_id".into(),
-            json!(event.metadata.underlying_market_id),
+            json!(metadata.underlying_market_id),
         );
         info.insert("observation_start_ms".into(), json!(event.start_at));
         info.insert(
             "oracle".into(),
             json!({
-                "symbol": event.metadata.oracle.symbol,
-                "duration": event.metadata.oracle.duration,
-                "provider": event.metadata.oracle.provider,
-                "feed_id": event.metadata.oracle.feed_id,
+                "symbol": metadata.oracle.symbol,
+                "duration": metadata.oracle.duration,
+                "provider": metadata.oracle.provider,
+                "feed_id": metadata.oracle.feed_id,
                 "resolution": "1s",
                 "unit": "USD",
                 "precision": 16,
             }),
         );
-        info.insert("status".into(), json!(market.status));
         info.insert("event_tag".into(), json!(event.tag));
-        info.insert("is_frozen".into(), json!(market.is_frozen));
-        let dp = market.supported_price_decimals;
-        let sp = market.supported_size_decimals;
-        anyhow::ensure!(
-            dp <= 16 && sp <= 16,
-            "binary precision exceeds Nautilus fixed-point precision"
-        );
-        let currency = Currency::USDC();
-        let binary = BinaryOption::builder()
-            .instrument_id(instrument_id(id)?)
-            .raw_symbol(Symbol::new_checked(&market.symbol)?)
-            .asset_class(AssetClass::Alternative)
-            .currency(currency)
-            .activation_ns(UnixNanos::from(
-                market
-                    .start_timestamp
-                    .checked_mul(1_000_000)
-                    .context("activation overflow")?,
-            ))
-            .expiration_ns(UnixNanos::from(
-                event
-                    .end_at
-                    .checked_mul(1_000_000)
-                    .context("expiration overflow")?,
-            ))
-            .price_precision(dp)
-            .size_precision(sp)
-            .price_increment(Price::from_decimal_dp(Decimal::new(1, dp.into()), dp)?)
-            .size_increment(Quantity::from_decimal_dp(Decimal::new(1, sp.into()), sp)?)
-            .min_quantity(Quantity::from_decimal_dp(market.min_base_amount, sp)?)
-            .min_notional(Money::from_decimal(market.min_quote_amount, currency)?)
-            .min_price(Price::from_decimal_dp(Decimal::ZERO, dp)?)
-            .max_price(Price::from_decimal_dp(Decimal::ONE, dp)?)
-            .outcome(Ustr::from("Up"))
-            .event_id(Ustr::from(event.event_id.to_string().as_str()))
-            .description(Ustr::from(event.title.as_str()))
-            .info(Params::new(info))
-            .ts_event(now)
-            .ts_init(now)
-            .build()?;
+        info.insert("is_frozen".into(), json!(is_frozen));
+        binary.id = instrument_id(id)?;
+        binary.outcome = Some(Ustr::from("Up"));
+        binary.description = Some(Ustr::from(event.title.as_str()));
+        binary.info = Some(Params::new(info));
         Ok(MarketContext {
             market_id: id,
             instrument: InstrumentAny::BinaryOption(binary),
-            source: event.metadata.oracle,
+            source: metadata.oracle,
             start_secs: start,
         })
     }
@@ -284,65 +297,75 @@ impl LighterBinaryHttpClient {
         known: &HashMap<u64, MarketContext>,
         now: UnixNanos,
     ) -> anyhow::Result<Vec<MarketContext>> {
-        anyhow::ensure!(
-            !tags.is_empty() && tags.len() <= 2 && prefetch_secs <= 300,
-            "invalid Lighter universe request"
-        );
+        crate::common::validate_universe(tags, prefetch_secs)?;
         let now_ms = now.as_u64() / 1_000_000;
         let mut selected = std::collections::BTreeMap::new();
         for tag in tags {
-            crate::common::validate_updown_tag(tag)?;
             let mut cursor = None;
+            let mut seen = std::collections::HashSet::new();
             for page in 0..20 {
-                let suffix = cursor.map_or(String::new(), |c: u64| format!("&cursor={c}"));
-                let response: Value = self
-                    .get(&format!("/events?active=true&tag={tag}&limit=50{suffix}"))
-                    .await?;
-                let events: Vec<BinaryEvent> = serde_json::from_value(response["events"].clone())?;
-                for event in events {
+                let query = LighterEventsQuery {
+                    active: Some(true),
+                    tag: Some(tag.clone()),
+                    limit: Some(50),
+                    cursor,
+                    ..Default::default()
+                };
+                let response: LighterEvents = self.get("/events", &query).await?;
+                for event in response.events {
                     anyhow::ensure!(
                         event.tag == *tag,
                         "Lighter event tag does not match request"
                     );
-                    if event.end_at > now_ms
-                        && event.start_at <= now_ms.saturating_add(prefetch_secs * 1000)
+                    if u64::try_from(event.end_at)? > now_ms
+                        && u64::try_from(event.start_at)?
+                            <= now_ms.saturating_add(prefetch_secs * 1000)
                     {
-                        for market in &event.order_books {
-                            if market.market_type == "binary_options" {
-                                selected.insert(market.market_id, (event.clone(), market.clone()));
-                            }
-                        }
+                        let id = event.metadata["market_id"]
+                            .as_u64()
+                            .context("missing Up/Down market ID")?;
+                        anyhow::ensure!(
+                            selected.insert(id, event).is_none(),
+                            "ambiguous event for market {id}"
+                        );
+                        anyhow::ensure!(
+                            selected.len() <= 8,
+                            "Lighter universe exceeds eight current/prefetched markets"
+                        );
                     }
                 }
-                let next = response["next_cursor"].as_u64().filter(|c| *c > 0);
-                if next.is_none() {
+                let Some(next) = response.next_cursor.filter(|c| *c != 0) else {
                     break;
-                }
-                anyhow::ensure!(next != cursor, "Lighter event cursor did not advance");
+                };
+                anyhow::ensure!(
+                    next > 0 && seen.insert(next),
+                    "invalid or repeated Lighter event cursor"
+                );
                 anyhow::ensure!(page < 19, "Lighter event pagination exceeded twenty pages");
-                cursor = next;
+                cursor = Some(next);
             }
         }
-        anyhow::ensure!(
-            selected.len() <= 8,
-            "Lighter universe exceeds eight current/prefetched markets"
-        );
         let mut contexts = Vec::new();
-        for (id, (event, market)) in selected {
+        for (id, event) in selected {
             contexts.push(
-                self.build_context(event, market, id, known.get(&id), true, now)
+                self.build_context(event, id, known.get(&id), true, now)
                     .await?,
             );
         }
-        for (i, context) in contexts.iter().enumerate() {
-            anyhow::ensure!(
-                contexts[..i]
-                    .iter()
-                    .all(|other| other.source.channel() != context.source.channel()
-                        || other.source == context.source),
-                "conflicting Lighter oracle providers on one physical channel"
-            );
-        }
+        validate_sources(&contexts)?;
         Ok(contexts)
     }
+}
+
+fn validate_sources(contexts: &[MarketContext]) -> anyhow::Result<()> {
+    let mut sources = HashMap::new();
+    for context in contexts {
+        if let Some(previous) = sources.insert(context.source.channel(), &context.source) {
+            anyhow::ensure!(
+                previous == &context.source,
+                "one oracle wire channel has competing provider/feed identities"
+            );
+        }
+    }
+    Ok(())
 }

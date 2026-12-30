@@ -307,6 +307,7 @@ fn prepare_target_report(
         None,
         None,
         None,
+        None,
     );
     let mut fills =
         trades::prepare_match_reports(matches, observed, context, &scope, evidence, false)?;
@@ -850,13 +851,30 @@ impl PredictExecutionClient {
             .wallet_epoch
             .as_ref()
             .map(|e| e.load(Ordering::Acquire));
-        let cmd =
-            GenerateOrderStatusReports::new(UUID4::new(), now, false, None, None, None, None, None);
+        let cmd = GenerateOrderStatusReports::new(
+            UUID4::new(),
+            now,
+            false,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
         let task = bulk::bulk_task(self, &cmd, true, lookback_start);
         task.collection.await;
         let (orders, fills) = (task.finish)()?;
-        let positions_cmd =
-            GeneratePositionStatusReports::new(UUID4::new(), now, None, None, None, None, None);
+        let positions_cmd = GeneratePositionStatusReports::new(
+            UUID4::new(),
+            now,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
         let positions = self
             .generate_position_status_reports(&positions_cmd)
             .await?;

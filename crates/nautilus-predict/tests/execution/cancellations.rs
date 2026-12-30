@@ -16,6 +16,7 @@ pub(super) fn cancel(order: &OrderAny) -> CancelOrder {
         UnixNanos::from(OBSERVED),
         None,
         None,
+        None,
     )
 }
 
@@ -609,6 +610,7 @@ async fn disconnected_owned_commands_publish_denials_without_writes() {
             UnixNanos::from(OBSERVED),
             None,
             None,
+            None,
         ))
         .unwrap();
     let ExecutionEvent::Order(event @ OrderEventAny::ModifyDenied(_)) = next(&mut rx).await else {
@@ -695,7 +697,7 @@ async fn cached_batch_leg_is_removed_while_another_leg_waits_for_its_rest_id() {
             .price(Price::from("0.620"))
             .build();
         order
-            .apply(factory.generate_order_submitted(&order, UnixNanos::from(1)))
+            .apply(factory.generate_order_submitted(&order, UnixNanos::from(1), None))
             .unwrap();
         order
             .apply(factory.generate_order_accepted(
@@ -703,6 +705,7 @@ async fn cached_batch_leg_is_removed_while_another_leg_waits_for_its_rest_id() {
                 hash.as_str().into(),
                 UnixNanos::from(2),
                 UnixNanos::from(2),
+                None,
             ))
             .unwrap();
         cache
@@ -738,6 +741,7 @@ async fn cached_batch_leg_is_removed_while_another_leg_waits_for_its_rest_id() {
             orders.iter().map(cancel).collect(),
             UUID4::new(),
             UnixNanos::from(OBSERVED),
+            None,
             None,
             None,
         ))
@@ -808,8 +812,13 @@ async fn late_removed_ack_keeps_native_only_cancellation_reserved_until_wallet_c
     client.cancel_order(cancel(&order)).unwrap();
     wait_for_post(&server).await;
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
-    let synthetic =
-        factory.generate_order_canceled(&order, order.venue_order_id(), 400.into(), 400.into());
+    let synthetic = factory.generate_order_canceled(
+        &order,
+        order.venue_order_id(),
+        400.into(),
+        400.into(),
+        None,
+    );
     engine(&cache).process(&synthetic);
     let uncertain = apply_account(&mut rx).await;
     assert_eq!(
@@ -900,6 +909,7 @@ async fn validated_query_reuses_rest_route_for_cancel_without_another_lookup() {
             Some(venue_id),
             UUID4::new(),
             OBSERVED.into(),
+            None,
             None,
             None,
         ))
@@ -1050,14 +1060,14 @@ async fn native_batch_modify_fanout_resolves_each_pending_update_without_writes(
             .price(Price::from("0.620"))
             .build();
         order
-            .apply(factory.generate_order_submitted(&order, 10.into()))
+            .apply(factory.generate_order_submitted(&order, 10.into(), None))
             .unwrap();
         let venue_id = VenueOrderId::new(format!("0x{:064x}", n + 1));
         order
-            .apply(factory.generate_order_accepted(&order, venue_id, 100.into(), 100.into()))
+            .apply(factory.generate_order_accepted(&order, venue_id, 100.into(), 100.into(), None))
             .unwrap();
         let command_id = UUID4::new();
-        let mut pending = OrderPendingUpdate::new(
+        let pending = OrderPendingUpdate::new(
             trader_id(),
             order.strategy_id(),
             order.instrument_id(),
@@ -1069,8 +1079,8 @@ async fn native_batch_modify_fanout_resolves_each_pending_update_without_writes(
             false,
             Some(venue_id),
             None,
+            Some(command_id),
         );
-        pending.causation_id = Some(command_id);
         order.apply(OrderEventAny::PendingUpdate(pending)).unwrap();
         cache
             .borrow_mut()
@@ -1088,6 +1098,7 @@ async fn native_batch_modify_fanout_resolves_each_pending_update_without_writes(
             None,
             command_id,
             OBSERVED.into(),
+            None,
             None,
             None,
         ));
@@ -1124,6 +1135,7 @@ async fn native_batch_modify_fanout_resolves_each_pending_update_without_writes(
             modifies,
             UUID4::new(),
             OBSERVED.into(),
+            None,
             None,
             None,
         ))

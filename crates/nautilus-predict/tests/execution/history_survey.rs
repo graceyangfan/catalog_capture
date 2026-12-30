@@ -117,6 +117,7 @@ async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially
         None,
         None,
         None,
+        None,
     );
     let venue_id = VenueOrderId::new(format!("{hash:#x}"));
     cmd.venue_order_id = Some(venue_id);
@@ -131,10 +132,10 @@ async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     order
-        .apply(factory.generate_order_submitted(&order, 1.into()))
+        .apply(factory.generate_order_submitted(&order, 1.into(), None))
         .unwrap();
     order
-        .apply(factory.generate_order_accepted(&order, venue_id, 2.into(), 2.into()))
+        .apply(factory.generate_order_accepted(&order, venue_id, 2.into(), 2.into(), None))
         .unwrap();
     for ((report, quantity), status) in reports.iter().zip(["1", "2", "3"]).zip([
         OrderStatus::PartiallyFilled,
@@ -158,6 +159,7 @@ async fn recorded_maker_sell_uses_its_three_legs_and_naturally_becomes_partially
             report.liquidity_side,
             report.ts_event,
             report.ts_init,
+            None,
         );
         order.apply(event).unwrap();
         assert_eq!(order.status(), status);

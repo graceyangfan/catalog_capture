@@ -19,6 +19,7 @@ fn query(order: &OrderAny) -> QueryOrder {
         UnixNanos::from(OBSERVED),
         None,
         None,
+        None,
     )
 }
 
@@ -582,7 +583,7 @@ async fn automatic_gap_with_unacknowledged_order_avoids_io_but_explicit_account_
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     pending
-        .apply(factory.generate_order_submitted(&pending, 1.into()))
+        .apply(factory.generate_order_submitted(&pending, 1.into(), None))
         .unwrap();
     cache
         .borrow_mut()
@@ -633,6 +634,7 @@ async fn automatic_gap_with_unacknowledged_order_avoids_io_but_explicit_account_
             OBSERVED.into(),
             None,
             None,
+            None,
         ))
         .unwrap();
     let event = next(&mut rx).await;
@@ -672,6 +674,7 @@ async fn gap_query_reuses_the_account_collector_while_cash_io_is_in_flight() {
             account_id(),
             UUID4::new(),
             OBSERVED.into(),
+            None,
             None,
             None,
         )

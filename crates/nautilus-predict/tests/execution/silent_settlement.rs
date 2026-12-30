@@ -110,10 +110,10 @@ async fn missed_success(scenario: Scenario) {
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     order
-        .apply(factory.generate_order_submitted(&order, 10.into()))
+        .apply(factory.generate_order_submitted(&order, 10.into(), None))
         .unwrap();
     order
-        .apply(factory.generate_order_accepted(&order, id, 100.into(), 100.into()))
+        .apply(factory.generate_order_accepted(&order, id, 100.into(), 100.into(), None))
         .unwrap();
     let owner = order.client_order_id();
     cache

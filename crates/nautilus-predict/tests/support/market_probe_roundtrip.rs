@@ -251,18 +251,14 @@ impl MarketProbe {
         let taker = stop || self.round_trip.as_ref().unwrap().maker_attempted;
         let (order, params, price) = if taker {
             (
-                self.order().market(
-                    self.instrument,
-                    OrderSide::Sell,
-                    quantity,
-                    Some(TimeInForce::Fok),
-                    None,
-                    Some(false),
-                    None,
-                    None,
-                    None,
-                    None,
-                ),
+                self.order()
+                    .market()
+                    .instrument_id(self.instrument)
+                    .order_side(OrderSide::Sell)
+                    .quantity(quantity)
+                    .time_in_force(TimeInForce::Fok)
+                    .quote_quantity(false)
+                    .call(),
                 Some(nautilus_core::Params::new(
                     [
                         ("market_price".into(), json!(bid.to_string())),
@@ -283,24 +279,17 @@ impl MarketProbe {
                 return self.finish_round_trip("take_profit_outside_binary_range", qty);
             }
             (
-                self.order().limit(
-                    self.instrument,
-                    OrderSide::Sell,
-                    quantity,
-                    Price::from_decimal_dp(price, instrument.price_precision())?,
-                    Some(TimeInForce::Gtc),
-                    None,
-                    Some(true),
-                    Some(false),
-                    Some(false),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                ),
+                self.order()
+                    .limit()
+                    .instrument_id(self.instrument)
+                    .order_side(OrderSide::Sell)
+                    .quantity(quantity)
+                    .price(Price::from_decimal_dp(price, instrument.price_precision())?)
+                    .time_in_force(TimeInForce::Gtc)
+                    .post_only(true)
+                    .reduce_only(false)
+                    .quote_quantity(false)
+                    .call(),
                 None,
                 price,
             )

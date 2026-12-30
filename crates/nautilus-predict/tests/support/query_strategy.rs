@@ -160,24 +160,19 @@ impl DataActor for QueryStrategy {
                 )?;
             }
             if resume {
-                let order = self.order().limit(
-                    self.instrument,
-                    OrderSide::Buy,
-                    Quantity::from(100),
-                    Price::from("0.010"),
-                    Some(TimeInForce::Gtc),
-                    None,
-                    Some(true),
-                    Some(false),
-                    Some(false),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(ClientOrderId::new("RESUMED-001")),
-                );
+                let order = self
+                    .order()
+                    .limit()
+                    .instrument_id(self.instrument)
+                    .order_side(OrderSide::Buy)
+                    .quantity(Quantity::from(100))
+                    .price(Price::from("0.010"))
+                    .time_in_force(TimeInForce::Gtc)
+                    .post_only(true)
+                    .reduce_only(false)
+                    .quote_quantity(false)
+                    .client_order_id(ClientOrderId::new("RESUMED-001"))
+                    .call();
                 self.resumed = Some(order.client_order_id());
                 self.submit_order(order, None, Some(ClientId::new("PREDICT")), None)?;
             }
@@ -193,24 +188,18 @@ impl DataActor for QueryStrategy {
             self.cancel_order(id, Some(ClientId::new("PREDICT")), None)?;
         }
         if self.entry.is_none() && self.cache().quote(&self.instrument).is_some() {
-            let order = self.order().limit(
-                self.instrument,
-                OrderSide::Buy,
-                Quantity::from(100),
-                Price::from("0.620"),
-                Some(TimeInForce::Gtc),
-                None,
-                Some(true),
-                Some(false),
-                Some(false),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
+            let order = self
+                .order()
+                .limit()
+                .instrument_id(self.instrument)
+                .order_side(OrderSide::Buy)
+                .quantity(Quantity::from(100))
+                .price(Price::from("0.620"))
+                .time_in_force(TimeInForce::Gtc)
+                .post_only(true)
+                .reduce_only(false)
+                .quote_quantity(false)
+                .call();
             self.entry = Some(order.client_order_id());
             self.submit_order(order, None, Some(ClientId::new("PREDICT")), None)?;
         } else if self.ready.replace(false) {

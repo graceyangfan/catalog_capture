@@ -543,12 +543,20 @@ impl CatalogCaptureActor {
         if self.dynamic_hip4_universe.is_none() && self.hip4_rolling.config.is_none() {
             return Ok(());
         }
+        self.seal_removed_market_partitions(remove, is_hip4_outcome)
+    }
+
+    pub(super) fn seal_removed_market_partitions(
+        &self,
+        remove: &CapturePlan,
+        selected: impl Fn(InstrumentId) -> bool,
+    ) -> Result<()> {
         let mut result = Ok(());
         macro_rules! seal_removed {
             ($field:ident, $runtime:ident, $ty:ty) => {
                 if let Some(runtime) = &self.$runtime {
                     for spec in &remove.$field {
-                        if is_hip4_outcome(spec.instrument_id) {
+                        if selected(spec.instrument_id) {
                             result = result.and(runtime.enqueue_seal_partition(
                                 &PartitionKey::catalog_data::<$ty>(spec.instrument_id).stable_key(),
                             ));
@@ -572,7 +580,7 @@ impl CatalogCaptureActor {
         seal_removed!(option_greeks, option_greeks_runtime, OptionGreeks);
         if let Some(runtime) = &self.bar_runtime {
             for spec in &remove.bars {
-                if is_hip4_outcome(spec.bar_type.instrument_id()) {
+                if selected(spec.bar_type.instrument_id()) {
                     result = result.and(runtime.enqueue_seal_partition(
                         &PartitionKey::catalog_data::<Bar>(spec.bar_type).stable_key(),
                     ));

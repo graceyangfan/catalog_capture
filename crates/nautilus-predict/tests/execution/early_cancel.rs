@@ -88,32 +88,27 @@ impl DataActor for EarlyCancelStrategy {
         } else {
             expiry
         };
-        let order = self.order().limit(
-            self.target,
-            OrderSide::Buy,
-            Quantity::from(100),
-            Price::new(
+        let order = self
+            .order()
+            .limit()
+            .instrument_id(self.target)
+            .order_side(OrderSide::Buy)
+            .quantity(Quantity::from(100))
+            .price(Price::new(
                 0.01,
                 self.cache()
                     .instrument(&self.target)
                     .unwrap()
                     .price_precision(),
-            ),
-            expiry
-                .is_some()
-                .then_some(nautilus_model::enums::TimeInForce::Gtd),
-            expiry,
-            Some(true),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        );
+            ))
+            .maybe_time_in_force(
+                expiry
+                    .is_some()
+                    .then_some(nautilus_model::enums::TimeInForce::Gtd),
+            )
+            .maybe_expire_time(expiry)
+            .post_only(true)
+            .call();
         self.submit_order(order, None, Some(ClientId::new("PREDICT")), None)
     }
 }
@@ -784,7 +779,7 @@ async fn untracked_submitted_order_is_rejected_instead_of_retaining_foreign_canc
     let mut order = OrderAny::try_from(order(1).init_event().clone()).unwrap();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     order
-        .apply(factory.generate_order_submitted(&order, UnixNanos::from(OBSERVED)))
+        .apply(factory.generate_order_submitted(&order, UnixNanos::from(OBSERVED), None))
         .unwrap();
     cache
         .borrow_mut()

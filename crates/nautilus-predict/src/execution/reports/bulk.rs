@@ -585,6 +585,7 @@ fn finish(
         None,
         None,
         None,
+        None,
     );
     let reported_hashes = rows
         .iter()

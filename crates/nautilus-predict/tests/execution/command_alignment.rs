@@ -99,24 +99,16 @@ impl CommandStrategy {
         if self.ids.len() < count
             && (accepted || matches!(self.case, Case::LiveUnknown | Case::LiveRiskDenied))
         {
-            let order = self.order().limit(
-                instrument_id(1),
-                OrderSide::Buy,
-                Quantity::from(100),
-                Price::from("0.010"),
-                Some(TimeInForce::Gtc),
-                None,
-                Some(true),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
+            let order = self
+                .order()
+                .limit()
+                .instrument_id(instrument_id(1))
+                .order_side(OrderSide::Buy)
+                .quantity(Quantity::from(100))
+                .price(Price::from("0.010"))
+                .time_in_force(TimeInForce::Gtc)
+                .post_only(true)
+                .call();
             self.ids.push(order.client_order_id());
             self.submit_order(order, None, Some(ClientId::new("PREDICT")), None)?;
         } else if self.ids.len() == count && accepted && !self.sent && self.command_gate.get() {
@@ -343,7 +335,7 @@ async fn run_with_saved(case: Case, saved: Option<&Value>) -> Value {
                 OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
             let now = get_atomic_clock_realtime().get_time_ns();
             order
-                .apply(factory.generate_order_submitted(&order, now))
+                .apply(factory.generate_order_submitted(&order, now, None))
                 .unwrap();
             order
                 .apply(factory.generate_order_accepted(
@@ -351,6 +343,7 @@ async fn run_with_saved(case: Case, saved: Option<&Value>) -> Value {
                     VenueOrderId::new(format!("{hash:#x}")),
                     now,
                     now,
+                    None,
                 ))
                 .unwrap();
             retained_ids.push(order.client_order_id());
@@ -618,6 +611,7 @@ async fn run_with_saved(case: Case, saved: Option<&Value>) -> Value {
                         account_id(),
                         UUID4::new(),
                         get_atomic_clock_realtime().get_time_ns(),
+                        None,
                         None,
                         None,
                     ))
@@ -894,7 +888,7 @@ async fn native_cancel_all_filters_side_instrument_and_client_and_batch_checks_s
             .add_order(order.clone(), None, Some(ClientId::new(binding)), false)
             .unwrap();
         let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
-        let submitted = factory.generate_order_submitted(&order, UnixNanos::from(10u64));
+        let submitted = factory.generate_order_submitted(&order, UnixNanos::from(10u64), None);
         order.apply(submitted.clone()).unwrap();
         cache.borrow_mut().update_order(&submitted).unwrap();
         let accepted = factory.generate_order_accepted(
@@ -905,6 +899,7 @@ async fn native_cancel_all_filters_side_instrument_and_client_and_batch_checks_s
             )),
             UnixNanos::from(100u64),
             UnixNanos::from(100u64),
+            None,
         );
         order.apply(accepted.clone()).unwrap();
         cache.borrow_mut().update_order(&accepted).unwrap();
@@ -930,6 +925,7 @@ async fn native_cancel_all_filters_side_instrument_and_client_and_batch_checks_s
         UnixNanos::from(OBSERVED),
         None,
         None,
+        None,
     );
     // A malformed batch is rejected before even the valid first child publishes or writes.
     assert!(client.batch_cancel_orders(command.clone()).is_err());
@@ -950,6 +946,7 @@ async fn native_cancel_all_filters_side_instrument_and_client_and_batch_checks_s
             Some(OrderSide::Buy),
             UUID4::new(),
             UnixNanos::from(OBSERVED),
+            None,
             None,
             None,
         ))

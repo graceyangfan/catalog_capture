@@ -64,7 +64,7 @@ impl DataClientFactory for LighterBinaryDataClientFactory {
     }
 
     fn name(&self) -> &'static str {
-        "LIGHTER"
+        crate::common::LIGHTER
     }
 
     fn config_type(&self) -> &'static str {

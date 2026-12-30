@@ -378,6 +378,7 @@ pub(in crate::execution) fn terms(
 }
 
 pub(in crate::execution) struct SubmitWorker {
+    pub(super) command_id: nautilus_core::UUID4,
     pub signer: Arc<PredictOrderSigner>,
     pub command_started: Option<Instant>,
     pub config: PredictExecutionClientConfig,
@@ -534,6 +535,7 @@ impl SubmitWorker {
                         &reason,
                         self.clock.get_time_ns(),
                         false,
+                        Some(self.command_id),
                     );
                 }
             }
@@ -557,6 +559,7 @@ impl SubmitWorker {
                     "Predict preflight did not complete; order was not transmitted",
                     self.clock.get_time_ns(),
                     false,
+                    Some(self.command_id),
                 );
             }
         }

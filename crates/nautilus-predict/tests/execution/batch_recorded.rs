@@ -78,6 +78,7 @@ fn replay_source(source: Vec<Value>, primary: &str) -> Value {
                     Some(accepted.venue_order_id),
                     timestamp,
                     timestamp,
+                    None,
                 ));
             }
             for _ in 0..3 {

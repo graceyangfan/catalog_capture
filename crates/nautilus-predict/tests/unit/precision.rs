@@ -496,7 +496,7 @@ fn queued_raw_uses_transmitted_owner_before_native_acceptance_and_borrows_facts(
         None,
     );
     order
-        .apply(factory.generate_order_submitted(&order, 1.into()))
+        .apply(factory.generate_order_submitted(&order, 1.into(), None))
         .unwrap();
     let owner = first.report.venue_order_id;
     first.report.client_order_id = Some(order.client_order_id());
@@ -599,7 +599,7 @@ fn wallet_history(retained: u32) -> (FillEvidence, OrderAny, BufferedFill) {
         .price(target.report.last_px)
         .build();
     order
-        .apply(factory.generate_order_submitted(&order, 1.into()))
+        .apply(factory.generate_order_submitted(&order, 1.into(), None))
         .unwrap();
     order
         .apply(factory.generate_order_accepted(
@@ -607,6 +607,7 @@ fn wallet_history(retained: u32) -> (FillEvidence, OrderAny, BufferedFill) {
             target.report.venue_order_id,
             2.into(),
             2.into(),
+            None,
         ))
         .unwrap();
     let mut history = Vec::new();
@@ -626,6 +627,7 @@ fn wallet_history(retained: u32) -> (FillEvidence, OrderAny, BufferedFill) {
                 fill.report.liquidity_side,
                 (3 + u64::from(n)).into(),
                 (3 + u64::from(n)).into(),
+                None,
             ))
             .unwrap();
         history.push(fill);
@@ -893,6 +895,7 @@ fn native_fill(order: &OrderAny, fill: &BufferedFill) -> nautilus_model::events:
         fill.report.liquidity_side,
         fill.report.ts_event,
         fill.report.ts_init,
+        None,
     )
 }
 
@@ -1740,6 +1743,7 @@ fn recovery_snapshot_reuses_observed_fills_and_preserves_native_cutoffs() {
         native.venue_order_id(),
         Order::ts_last(&native),
         Order::ts_last(&native),
+        None,
     );
     native.apply(cancel.clone()).unwrap();
     CAPTURED_FILLS.with(|n| n.set(0));

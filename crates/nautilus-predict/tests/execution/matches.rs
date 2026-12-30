@@ -35,6 +35,7 @@ fn command(outcome: Option<u8>) -> GenerateFillReports {
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -776,13 +777,14 @@ async fn millisecond_match_timestamp_does_not_reject_known_hash_submitted_within
         .quantity(Quantity::from(100))
         .price(Price::from("0.620"))
         .build();
-    own.apply(factory.generate_order_submitted(&own, 1_000_999.into()))
+    own.apply(factory.generate_order_submitted(&own, 1_000_999.into(), None))
         .unwrap();
     own.apply(factory.generate_order_accepted(
         &own,
         HASH.into(),
         1_001_100.into(),
         1_001_100.into(),
+        None,
     ))
     .unwrap();
     cache

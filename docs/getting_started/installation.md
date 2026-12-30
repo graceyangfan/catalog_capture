@@ -12,8 +12,8 @@ Path dependencies expect a sibling Nautilus Trader tree:
 ## Bootstrap
 
 ```bash
-make bootstrap-deps          # recommended: resolve sibling + checkout CI pin
-# make bootstrap-deps-local  # resolve sibling only (no pin checkout)
+make bootstrap-deps          # resolve the sibling and check out the CI pin
+# make bootstrap-deps-local  # keep the current sibling revision
 ```
 
 1. Uses `NAUTILUS_TRADER_PATH` if set, else existing `../nautilus_trader_quantity_commission`.
@@ -21,23 +21,24 @@ make bootstrap-deps          # recommended: resolve sibling + checkout CI pin
 3. `make bootstrap-deps` checks out the **CI-pinned** revision (`--pin-ci`).
 4. Runs a workspace check.
 
-First-time / reproducible builds should use the pin. Use `bootstrap-deps-local` only
-when you intentionally develop against a different Nautilus checkout.
+Use the pinned revision for reproducible builds. Use `make bootstrap-deps-local`
+when developing against a different Nautilus checkout.
 
 ### Pinned Nautilus Trader revision (CI)
 
 | Catalog Capture | Nautilus Trader ref |
 |-----------------|---------------------|
-| Current source | `5463c7340e652c65c9821fed8e8be088e8c48775` |
+| Current source | `2530053650268d33c79ce120bbdf426a03ecac22` |
 
 Fork repository: [graceyangfan/nautilus_trader](https://github.com/graceyangfan/nautilus_trader),
 branch `codex/quantity-commission-develop-32da20f64`. CI checks out the immutable commit above.
 
 ## Dependency contract
 
-`NAUTILUS_TRADER_REF` in `.github/workflows/ci.yml` and `scripts/bootstrap-deps.sh`
-select the same immutable fork commit based on official develop
-`32da20f640e4b52829265c56e9db6e7b46fa488f` (NautilusTrader 0.71.0).
+The current source requires the quantity-commission fork merged with official develop
+`20ecc36cb35d66f6f050144cfe7310a36c601dd5` (NautilusTrader 0.72.0).
+`NAUTILUS_TRADER_REF` in `.github/workflows/ci.yml` and
+`CI_PIN_DEFAULT` in `scripts/bootstrap-deps.sh` pin the same fork commit.
 Predict uses inventory-unit commissions, exact gross execution quantities and
 opt-in retention of unresolved commands directly. The fork also negotiates
 WebSocket per-message compression. Execution report reconciliation,
@@ -57,11 +58,11 @@ currencies. Use current-schema instrument definitions.
 
 ## Toolchain
 
-Rust **1.100.1** (`rust-toolchain.toml`):
+Rust **1.101.0** (`rust-toolchain.toml`):
 
 ```bash
-rustup toolchain install 1.100.1
-rustup component add rustfmt clippy llvm-tools --toolchain 1.100.1
+rustup toolchain install 1.101.0
+rustup component add rustfmt clippy llvm-tools --toolchain 1.101.0
 ```
 
 ## Project Cargo
@@ -125,12 +126,13 @@ make clean                 # this project's local and central build cache
 ## Python (optional)
 
 Catalog readback probes under `tests/` use the Python extension from the same
-pinned quantity-commission checkout. Build it with the fork's Python 3.13+ project
-environment, then run probes with that environment's interpreter:
+quantity-commission checkout. Build it with uv 0.14 and Python 3.15 in the
+project environment, then run probes with that environment's interpreter:
 
 ```bash
-(cd ../nautilus_trader_quantity_commission && \
-  PYO3_PYTHON="$PWD/python/.venv/bin/python" make build-debug)
+(cd ../nautilus_trader_quantity_commission/python && \
+  uv sync --locked --python 3.15 --all-groups --all-extras --no-install-project && \
+  uv run --no-sync maturin develop --locked --profile nextest)
 ../nautilus_trader_quantity_commission/python/.venv/bin/python \
   tests/python_catalog_probe.py <catalog-dir> <instrument-id>
 ```

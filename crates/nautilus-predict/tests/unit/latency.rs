@@ -191,6 +191,7 @@ fn actual_callback_hook_ignores_foreign_traders_and_accounts() {
         UnixNanos::from(1),
         UnixNanos::from(1),
         false,
+        None,
     );
     probe.strategy_callback(&event);
     event.trader_id = "OTHER-001".into();

@@ -27,20 +27,25 @@ use std::{
 use ahash::{AHashMap, AHashSet};
 use anyhow::Context;
 use nautilus_common::{live::sender::EventSender, messages::DataEvent};
-use nautilus_core::{AtomicMap, UnixNanos, time::AtomicTime};
+use nautilus_core::{AtomicMap, time::AtomicTime};
 use nautilus_lighter::{
     common::{
         consts::{HEARTBEAT_INTERVAL, HEARTBEAT_TIMEOUT},
-        enums::LighterTradeType,
+        enums::{LighterMarketStatus, LighterTradeType},
+        parse::{parse_millis_to_nanos, parse_secs_to_nanos},
     },
     websocket::{
-        messages::{LighterWsFrame, LighterWsOrderBook},
+        messages::{
+            LighterMarketSelection, LighterWsChannel, LighterWsChannelKind, LighterWsFrame,
+            LighterWsOrderBook, LighterWsRequest,
+        },
         parse::{parse_ws_order_book_deltas, parse_ws_trade_tick},
     },
 };
-use nautilus_live::SocketControl;
+use nautilus_live::{SocketControl, book::DEFAULT_BOOK_SNAPSHOT_TIMEOUT_SECS};
 use nautilus_model::{
     data::{Data, IndexPriceUpdate},
+    identifiers::TradeId,
     instruments::Instrument,
 };
 use nautilus_network::{
@@ -56,7 +61,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    common::oracle_price,
+    common::{market_index, oracle_price},
     config::LighterBinaryDataClientConfig,
     data_types::LighterOpenInterest,
     models::{BinaryStats, MarketContext, OraclePoint},
@@ -83,12 +88,12 @@ pub(crate) enum Command {
 
 #[derive(Debug, Default)]
 struct TradeIds {
-    ids: AHashSet<String>,
-    order: VecDeque<String>,
+    ids: AHashSet<TradeId>,
+    order: VecDeque<TradeId>,
 }
 impl TradeIds {
-    fn accept(&mut self, id: String) -> bool {
-        if !self.ids.insert(id.clone()) {
+    fn accept(&mut self, id: TradeId) -> bool {
+        if !self.ids.insert(id) {
             return false;
         }
         self.order.push_back(id);
@@ -100,24 +105,18 @@ impl TradeIds {
         true
     }
 }
-#[derive(Debug)]
-struct Book {
-    nonce: i64,
-    ready: bool,
-}
-
 enum ControlMessage {
     Pong(Vec<u8>),
     Heartbeat,
 }
 
 type SubscriptionSend =
-    Pin<Box<dyn Future<Output = (u64, &'static str, String, Result<(), SendError>)> + Send>>;
+    Pin<Box<dyn Future<Output = (u64, Option<String>, anyhow::Result<()>)> + Send>>;
 type ControlSend = Pin<Box<dyn Future<Output = (u64, Result<(), SendError>)> + Send>>;
 
 pub(crate) struct BinarySession {
     client: Arc<WebSocketClient>,
-    pending_writes: VecDeque<(&'static str, String)>,
+    pending_writes: VecDeque<LighterWsRequest>,
     subscription_send: Option<SubscriptionSend>,
     control_send: Option<ControlSend>,
     reconnect: WebSocketReconnectHandle,
@@ -133,7 +132,7 @@ pub(crate) struct BinarySession {
     owners: AHashMap<Topic, usize>,
     definition_owners: AHashMap<u64, usize>,
     deadlines: AHashMap<String, tokio::time::Instant>,
-    books: AHashMap<u64, Book>,
+    books: AHashMap<u64, i64>,
     trades: AHashMap<u64, TradeIds>,
     oracle_seen: AHashMap<u64, (u64, nautilus_model::types::Price)>,
 }
@@ -233,7 +232,7 @@ impl BinarySession {
             tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => break,
-                (epoch, operation, channel, result) = async {
+                (epoch, subscribed, result) = async {
                     match &mut self.subscription_send {
                         Some(send) => send.await,
                         None => std::future::pending().await,
@@ -242,9 +241,9 @@ impl BinarySession {
                     self.subscription_send = None;
                     if epoch == self.epoch && epoch == self.client.connection_epoch() && self.failed.is_none() {
                         if let Err(error) = result {
-                            self.fail(&error.into());
-                        } else if operation == "subscribe" && self.wire_owned(&channel) {
-                            self.deadlines.insert(channel, tokio::time::Instant::now() + Duration::from_secs(10));
+                            self.fail(&error);
+                        } else if let Some(channel) = subscribed.filter(|c| self.wire_owned(c)) {
+                            self.deadlines.insert(channel, tokio::time::Instant::now() + Duration::from_secs(DEFAULT_BOOK_SNAPSHOT_TIMEOUT_SECS));
                         }
                     }
                 }
@@ -303,50 +302,55 @@ impl BinarySession {
         }
     }
     fn channel(&self, topic: Topic) -> anyhow::Result<String> {
-        let context = self
-            .contexts
-            .get_cloned(&topic.market)
+        let contexts = self.contexts.load();
+        let context = contexts
+            .get(&topic.market)
             .context("unloaded Lighter binary market")?;
-        Ok(match topic.kind {
-            Kind::Book => format!("order_book/{}", topic.market),
-            Kind::Trades => format!("trade/{}", topic.market),
-            Kind::OpenInterest => format!("bo_market_stats/{}", topic.market),
-            Kind::Oracle => context.source.channel(),
-        })
+        let index = market_index(topic.market)?;
+        let channel = match topic.kind {
+            Kind::Book => LighterWsChannel::OrderBook(index),
+            Kind::Trades => LighterWsChannel::Trade(index),
+            Kind::OpenInterest => {
+                LighterWsChannel::BinaryOptionMarketStats(LighterMarketSelection::Market(index))
+            }
+            Kind::Oracle => return Ok(context.source.channel()),
+        };
+        Ok(channel.subscription_channel())
     }
     fn wire_owned(&self, channel: &str) -> bool {
         self.owners
             .keys()
             .any(|topic| self.channel(*topic).is_ok_and(|key| key == channel))
     }
-    fn queue_subscription(&mut self, operation: &'static str, channel: &str) {
-        if self.failed.is_none() {
-            self.pending_writes
-                .push_back((operation, channel.to_owned()));
-        }
-    }
-
     fn start_subscription_send(&mut self) {
         if self.subscription_send.is_some() || self.client.connection_epoch() != self.epoch {
             return;
         }
-        let Some((operation, channel)) = self.pending_writes.pop_front() else {
+        let Some(request) = self.pending_writes.pop_front() else {
             return;
         };
         let client = Arc::clone(&self.client);
         let epoch = self.epoch;
         self.subscription_send = Some(Box::pin(async move {
-            let result = client
-                .send_text_on_connection(
-                    json!({"type":operation,"channel":channel}).to_string(),
-                    Some(
-                        nautilus_lighter::common::rate_limit::LIGHTER_WS_MESSAGE_RATE_LIMIT_KEY
-                            .as_slice(),
-                    ),
-                    epoch,
-                )
-                .await;
-            (epoch, operation, channel, result)
+            let result = async {
+                client
+                    .send_text_on_connection(
+                        serde_json::to_string(&request)?,
+                        Some(
+                            nautilus_lighter::common::rate_limit::LIGHTER_WS_MESSAGE_RATE_LIMIT_KEY
+                                .as_slice(),
+                        ),
+                        epoch,
+                    )
+                    .await?;
+                Ok(())
+            }
+            .await;
+            let subscribed = match request {
+                LighterWsRequest::Subscribe { channel, .. } => Some(channel),
+                _ => None,
+            };
+            (epoch, subscribed, result)
         }));
     }
 
@@ -405,7 +409,8 @@ impl BinarySession {
             Command::Subscribe(_) => {
                 *self.owners.entry(topic).or_default() += 1;
                 if !was_owned && self.failed.is_none() {
-                    self.queue_subscription("subscribe", &channel);
+                    self.pending_writes
+                        .push_back(LighterWsRequest::subscribe(channel));
                 }
             }
             Command::Unsubscribe(_) => {
@@ -424,7 +429,8 @@ impl BinarySession {
                 if was_owned && !self.wire_owned(&channel) {
                     self.deadlines.remove(&channel);
                     if self.failed.is_none() {
-                        self.queue_subscription("unsubscribe", &channel);
+                        self.pending_writes
+                            .push_back(LighterWsRequest::unsubscribe(channel));
                     }
                 }
             }
@@ -485,7 +491,8 @@ impl BinarySession {
                 .map(|t| self.channel(*t))
                 .collect::<anyhow::Result<AHashSet<_>>>()?;
             for channel in channels {
-                self.queue_subscription("subscribe", &channel);
+                self.pending_writes
+                    .push_back(LighterWsRequest::subscribe(channel));
             }
             return Ok(());
         }
@@ -530,6 +537,7 @@ impl BinarySession {
             "Lighter type/channel mismatch"
         );
         let ts_init = self.clock.get_time_ns();
+        let contexts = self.contexts.load();
         if channel.starts_with("up_down_candle/") {
             let points: Vec<OraclePoint> = serde_json::from_value(value["candles"].clone())?;
             let markets: Vec<_> = self
@@ -540,10 +548,7 @@ impl BinarySession {
                 .collect();
             for point in points {
                 for market in &markets {
-                    let context = self
-                        .contexts
-                        .get_cloned(market)
-                        .context("oracle context removed")?;
+                    let context = contexts.get(market).context("oracle context removed")?;
                     anyhow::ensure!(
                         context.source.validates(&point),
                         "oracle provenance mismatch"
@@ -558,12 +563,7 @@ impl BinarySession {
                     let update = IndexPriceUpdate::new(
                         context.instrument.id(),
                         price,
-                        UnixNanos::from(
-                            point
-                                .timestamp
-                                .checked_mul(1_000_000_000)
-                                .context("oracle timestamp overflow")?,
-                        ),
+                        parse_secs_to_nanos(point.timestamp)?,
                         ts_init,
                     );
                     self.sender
@@ -577,24 +577,19 @@ impl BinarySession {
                 .nth(1)
                 .context("missing market ID")?
                 .parse()?;
-            let context = self
-                .contexts
-                .get_cloned(&market)
-                .context("unknown market ID")?;
-            match expected {
-                "order_book" => {
+            let context = contexts.get(&market).context("unknown market ID")?;
+            match LighterWsChannelKind::from_wire_str(expected) {
+                Some(LighterWsChannelKind::OrderBook) => {
                     let book: LighterWsOrderBook =
                         serde_json::from_value(value["order_book"].clone())?;
                     anyhow::ensure!(book.code == 0, "Lighter book error {}", book.code);
                     if !snapshot {
-                        let state = self
+                        let previous_nonce = self
                             .books
                             .get(&market)
                             .context("book delta before snapshot")?;
                         anyhow::ensure!(
-                            state.ready
-                                && book.begin_nonce == state.nonce
-                                && book.nonce >= book.begin_nonce,
+                            book.begin_nonce == *previous_nonce && book.nonce >= book.begin_nonce,
                             "Lighter book nonce gap"
                         );
                     }
@@ -613,15 +608,9 @@ impl BinarySession {
                         self.sender
                             .send(DataEvent::Data(Data::BookDeltas(Box::new(deltas))))?;
                     }
-                    self.books.insert(
-                        market,
-                        Book {
-                            nonce: book.nonce,
-                            ready: true,
-                        },
-                    );
+                    self.books.insert(market, book.nonce);
                 }
-                "trade" => {
+                Some(LighterWsChannelKind::Trade) => {
                     let frame: LighterWsFrame = serde_json::from_value(value.clone())?;
                     let (trades, liquidations) = match frame {
                         LighterWsFrame::TradeSnapshot {
@@ -645,31 +634,18 @@ impl BinarySession {
                             continue;
                         }
                         let tick = parse_ws_trade_tick(&trade, &context.instrument, ts_init)?;
-                        if self
-                            .trades
-                            .entry(market)
-                            .or_default()
-                            .accept(tick.trade_id.to_string())
-                        {
+                        if self.trades.entry(market).or_default().accept(tick.trade_id) {
                             self.sender.send(DataEvent::Data(Data::Trade(tick)))?;
                         }
                     }
                 }
-                "bo_market_stats" => {
+                Some(LighterWsChannelKind::BinaryOptionMarketStats) => {
                     let stats: BinaryStats =
                         serde_json::from_value(value["bo_market_stats"].clone())?;
                     anyhow::ensure!(stats.market_id == market, "OI market mismatch");
                     anyhow::ensure!(
-                        [
-                            "inactive",
-                            "active",
-                            "waiting-for-settlement",
-                            "in-settlement",
-                            "settled"
-                        ]
-                        .contains(&stats.status.as_str()),
-                        "unknown binary status {}",
-                        stats.status
+                        stats.status != LighterMarketStatus::Unknown,
+                        "unknown binary status"
                     );
                     if let Some(oi) = stats.open_interest {
                         anyhow::ensure!(oi >= rust_decimal::Decimal::ZERO, "negative OI");
@@ -680,11 +656,7 @@ impl BinarySession {
                             instrument_id: context.instrument.id(),
                             market_id: market,
                             open_interest: oi,
-                            ts_event: UnixNanos::from(
-                                timestamp
-                                    .checked_mul(1_000_000)
-                                    .context("OI timestamp overflow")?,
-                            ),
+                            ts_event: parse_millis_to_nanos(timestamp)?,
                             ts_init,
                         };
                         self.sender
@@ -712,6 +684,7 @@ mod tests {
         routing::get,
     };
     use futures_util::{SinkExt, StreamExt};
+    use nautilus_core::UnixNanos;
     use nautilus_live::SocketControlFactory;
     use nautilus_model::{
         enums::AssetClass,
@@ -866,7 +839,7 @@ mod tests {
         session.command(Command::Subscribe(first)).await.unwrap();
         session.command(Command::Subscribe(second)).await.unwrap();
         session.start_subscription_send();
-        let (_, _, _, result) = session.subscription_send.take().unwrap().await;
+        let (_, _, result) = session.subscription_send.take().unwrap().await;
         result.unwrap();
         // One physical subscription serves two instruments and repeated owners.
         let (_, request) = observed.recv().await.unwrap();

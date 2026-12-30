@@ -44,7 +44,10 @@ use nautilus_model::{
     types::{Money, Price, Quantity},
 };
 use nautilus_trading::{StrategyConfig, StrategyCore, nautilus_strategy};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Mutex};
+
+// LiveNode reserves a process-wide slot from builder creation until drop.
+static LIVE_NODE: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Observation {
@@ -288,6 +291,7 @@ fn assert_live_replay_parity(use_depth: bool, delayed_snapshot: bool) {
             trade.ts_event = trade.ts_init;
         }
         let journal = Rc::new(RefCell::new(Vec::new()));
+        let _node_guard = LIVE_NODE.lock().unwrap();
         let mut node = LiveNode::builder(TraderId::from("LIVE-001"), Environment::Live)
             .unwrap()
             .with_name("FRAME-PARITY")
@@ -759,6 +763,7 @@ fn recorded_invalidation_roundtrips_through_plain_catalog_and_one_native_engine(
             .borrow_mut()
             .advance_time(1_800_000_000_000_000_000_u64.into(), true);
         let node_clock = Rc::clone(&clock);
+        let _node_guard = LIVE_NODE.lock().unwrap();
         let mut node = LiveNode::builder(TraderId::from("LIVE-001"), Environment::Live)
             .unwrap()
             .with_clock_factory(move || node_clock.clone())

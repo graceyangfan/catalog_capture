@@ -550,26 +550,19 @@ impl DataActor for CalibrationStrategy {
             return Ok(());
         }
         let decision_started = self.latency.as_ref().map(|_| std::time::Instant::now());
-        let order = self.order().limit(
-            self.inputs.instrument_id,
-            OrderSide::Buy,
-            quantity,
-            Price::from_decimal_dp(price, precision)?,
-            Some(self.resting_time_in_force),
-            (self.resting_time_in_force == TimeInForce::Gtd).then(|| {
+        let order = self
+            .order()
+            .limit()
+            .instrument_id(self.inputs.instrument_id)
+            .order_side(OrderSide::Buy)
+            .quantity(quantity)
+            .price(Price::from_decimal_dp(price, precision)?)
+            .time_in_force(self.resting_time_in_force)
+            .maybe_expire_time((self.resting_time_in_force == TimeInForce::Gtd).then(|| {
                 nautilus_core::UnixNanos::from((now / 1_000_000_000 + 300) * 1_000_000_000)
-            }),
-            Some(self.inputs.settings.phase == Phase::Resting),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        );
+            }))
+            .post_only(self.inputs.settings.phase == Phase::Resting)
+            .call();
         self.active = Some(order.client_order_id());
         self.cancel_requested = false;
         self.attempted_cost += cost;

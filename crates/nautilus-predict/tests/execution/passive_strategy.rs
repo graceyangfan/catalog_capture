@@ -79,24 +79,16 @@ impl DataActor for PassiveStrategy {
     }
     fn on_data(&mut self, _: &CustomData) -> anyhow::Result<()> {
         if self.phase.get() == Phase::Submit && !self.submitted {
-            let order = self.order().limit(
-                instrument_id(1),
-                OrderSide::Buy,
-                Quantity::from(100),
-                Price::from("0.010"),
-                Some(TimeInForce::Gtc),
-                None,
-                Some(true),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
+            let order = self
+                .order()
+                .limit()
+                .instrument_id(instrument_id(1))
+                .order_side(OrderSide::Buy)
+                .quantity(Quantity::from(100))
+                .price(Price::from("0.010"))
+                .time_in_force(TimeInForce::Gtc)
+                .post_only(true)
+                .call();
             self.submitted = true;
             self.submit_order(order, None, Some(ClientId::new("PREDICT")), None)?;
         }

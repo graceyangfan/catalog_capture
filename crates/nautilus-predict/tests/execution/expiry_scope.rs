@@ -8,7 +8,16 @@
 use super::*;
 
 fn command() -> GeneratePositionStatusReports {
-    GeneratePositionStatusReports::new(UUID4::new(), OBSERVED.into(), None, None, None, None, None)
+    GeneratePositionStatusReports::new(
+        UUID4::new(),
+        OBSERVED.into(),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
 }
 
 fn expired_market(id: u64) -> Value {
@@ -187,6 +196,7 @@ async fn account_refresh_does_not_scan_history_or_gate_a_different_initialized_o
             OBSERVED.into(),
             None,
             None,
+            None,
         ))
         .unwrap();
     let mut engine = submissions::engine(&cache);
@@ -306,11 +316,17 @@ async fn terminal_history_with_purged_definition_does_not_trigger_startup_order_
         .unwrap();
     closed = cache
         .borrow_mut()
-        .update_order(&factory.generate_order_submitted(&closed, 1.into()))
+        .update_order(&factory.generate_order_submitted(&closed, 1.into(), None))
         .unwrap();
     closed = cache
         .borrow_mut()
-        .update_order(&factory.generate_order_accepted(&closed, HASH.into(), 2.into(), 2.into()))
+        .update_order(&factory.generate_order_accepted(
+            &closed,
+            HASH.into(),
+            2.into(),
+            2.into(),
+            None,
+        ))
         .unwrap();
     closed = cache
         .borrow_mut()
@@ -319,6 +335,7 @@ async fn terminal_history_with_purged_definition_does_not_trigger_startup_order_
             closed.venue_order_id(),
             OBSERVED.into(),
             OBSERVED.into(),
+            None,
         ))
         .unwrap();
     cache.borrow_mut().purge_instrument(retired_id);
@@ -391,11 +408,11 @@ async fn retained_canceled_expired_order_recovers_previously_unseen_fill() {
         .unwrap();
     closed = cache
         .borrow_mut()
-        .update_order(&factory.generate_order_submitted(&closed, 1.into()))
+        .update_order(&factory.generate_order_submitted(&closed, 1.into(), None))
         .unwrap();
     closed = cache
         .borrow_mut()
-        .update_order(&factory.generate_order_accepted(&closed, venue_id, 2.into(), 2.into()))
+        .update_order(&factory.generate_order_accepted(&closed, venue_id, 2.into(), 2.into(), None))
         .unwrap();
     closed = cache
         .borrow_mut()
@@ -404,6 +421,7 @@ async fn retained_canceled_expired_order_recovers_previously_unseen_fill() {
             Some(venue_id),
             OBSERVED.into(),
             OBSERVED.into(),
+            None,
         ))
         .unwrap();
     let mut engine = submissions::engine(&cache);
@@ -443,6 +461,7 @@ async fn retained_canceled_expired_order_recovers_previously_unseen_fill() {
         None,
         Some(UnixNanos::default()),
         Some(OBSERVED.into()),
+        None,
         None,
         None,
     );
@@ -608,6 +627,7 @@ async fn bounded_inventory_fill_recovery_omits_retired_tokens_without_hiding_exp
         None,
         Some(UnixNanos::default()),
         Some(OBSERVED.into()),
+        None,
         None,
         None,
     );

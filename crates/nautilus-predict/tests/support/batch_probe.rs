@@ -98,24 +98,16 @@ impl BatchProbe {
                 return Ok(());
             }
             for (price, quantity) in [("0.01", 100), ("0.02", 50)] {
-                let order = self.order().limit(
-                    self.instrument,
-                    OrderSide::Buy,
-                    Quantity::from(quantity),
-                    Price::from(price),
-                    Some(TimeInForce::Gtc),
-                    None,
-                    Some(true),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                );
+                let order = self
+                    .order()
+                    .limit()
+                    .instrument_id(self.instrument)
+                    .order_side(OrderSide::Buy)
+                    .quantity(Quantity::from(quantity))
+                    .price(Price::from(price))
+                    .time_in_force(TimeInForce::Gtc)
+                    .post_only(true)
+                    .call();
                 self.ids.push(order.client_order_id());
                 self.record(json!({"type":"SubmissionDecision","price":price,"quantity":quantity,"bookTsEvent":book.ts_event.as_u64(),"bestBid":bid.to_string(),"restConfirmed":true}));
                 self.submit_order(order, None, Some(ClientId::new("PREDICT")), None)?;

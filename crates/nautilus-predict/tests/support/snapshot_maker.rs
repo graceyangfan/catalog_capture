@@ -223,24 +223,18 @@ impl DataActor for SnapshotMaker {
         };
         let price = Price::from_decimal_dp(signal_price, instrument.price_precision())?;
         drop(cache);
-        let order = self.order().limit(
-            self.instrument,
-            OrderSide::Buy,
-            Quantity::from(100),
-            price,
-            Some(TimeInForce::Gtc),
-            None,
-            Some(true),
-            Some(false),
-            Some(false),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        );
+        let order = self
+            .order()
+            .limit()
+            .instrument_id(self.instrument)
+            .order_side(OrderSide::Buy)
+            .quantity(Quantity::from(100))
+            .price(price)
+            .time_in_force(TimeInForce::Gtc)
+            .post_only(true)
+            .reduce_only(false)
+            .quote_quantity(false)
+            .call();
         self.submitted = Some(order.client_order_id());
         self.journal.borrow_mut().push(json!({"callback":"submit_order","price":price.to_string(),"quantity":"100","signal":"custom_snapshot"}));
         if self.replace {

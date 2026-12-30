@@ -289,18 +289,15 @@ impl MarketProbe {
         } else {
             TimeInForce::Gtc
         };
-        let own = self.order().market(
-            self.instrument,
-            side,
-            quantity,
-            Some(tif),
-            None,
-            Some(case.quote),
-            None,
-            None,
-            None,
-            None,
-        );
+        let own = self
+            .order()
+            .market()
+            .instrument_id(self.instrument)
+            .order_side(side)
+            .quantity(quantity)
+            .time_in_force(tif)
+            .quote_quantity(case.quote)
+            .call();
         self.active = Some(own.client_order_id());
         self.entry = self.active;
         self.cancel_sent = false;

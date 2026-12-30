@@ -82,7 +82,7 @@ fn order_with_tags(closed: bool, tags: Option<Vec<ustr::Ustr>>) -> OrderAny {
         None,
     );
     order
-        .apply(factory.generate_order_submitted(&order, UnixNanos::from(1)))
+        .apply(factory.generate_order_submitted(&order, UnixNanos::from(1), None))
         .unwrap();
     order
         .apply(factory.generate_order_accepted(
@@ -90,6 +90,7 @@ fn order_with_tags(closed: bool, tags: Option<Vec<ustr::Ustr>>) -> OrderAny {
             VenueOrderId::new(format!("0x{}", "11".repeat(32))),
             UnixNanos::from(2),
             UnixNanos::from(2),
+            None,
         ))
         .unwrap();
     if closed {
@@ -99,6 +100,7 @@ fn order_with_tags(closed: bool, tags: Option<Vec<ustr::Ustr>>) -> OrderAny {
                 order.venue_order_id(),
                 UnixNanos::from(3),
                 UnixNanos::from(3),
+                None,
             ))
             .unwrap();
     }
@@ -337,6 +339,7 @@ fn retiring_filled_snapshot_preserves_chain_freshness_watermark() {
             LiquiditySide::Taker,
             UnixNanos::from(100),
             UnixNanos::from(100),
+            None,
         );
         let nautilus_model::events::OrderEventAny::Filled(fill) = &mut event else {
             unreachable!()
@@ -674,6 +677,7 @@ fn wallet_snapshot_cannot_mix_old_order_with_new_native_pending_markers() {
             Some(hash),
             UnixNanos::from(3),
             UnixNanos::from(3),
+            None,
         ))
         .unwrap();
     client.orders.lock().unwrap().insert(hash, view(&closed));
@@ -719,7 +723,7 @@ fn native_command_feedback_updates_views_without_redundant_resource_refresh() {
         .unwrap();
     client.prepare_lookup().unwrap();
     let command_id = UUID4::new();
-    let mut pending = OrderPendingUpdate::new(
+    let pending = OrderPendingUpdate::new(
         order.trader_id(),
         order.strategy_id(),
         order.instrument_id(),
@@ -731,8 +735,8 @@ fn native_command_feedback_updates_views_without_redundant_resource_refresh() {
         false,
         Some(hash),
         None,
+        Some(command_id),
     );
-    pending.causation_id = Some(command_id);
     let pending = OrderEventAny::PendingUpdate(pending);
     cache.borrow_mut().update_order(&pending).unwrap();
     msgbus::publish_order_event("events.order.TESTER".into(), &pending);
@@ -756,9 +760,9 @@ fn native_command_feedback_updates_views_without_redundant_resource_refresh() {
     let rejection = factory.generate_order_modify_denied(
         &cache.borrow().order(&id).unwrap(),
         "unsupported modification",
+        UnixNanos::from(4),
+        UnixNanos::from(4),
         Some(command_id),
-        UnixNanos::from(4),
-        UnixNanos::from(4),
     );
     cache.borrow_mut().update_order(&rejection).unwrap();
     msgbus::publish_order_event("events.order.TESTER".into(), &rejection);
@@ -788,6 +792,7 @@ fn native_command_feedback_updates_views_without_redundant_resource_refresh() {
         Some(hash),
         UnixNanos::from(5),
         UnixNanos::from(5),
+        None,
     );
     cache.borrow_mut().update_order(&canceled).unwrap();
     msgbus::publish_order_event("events.order.TESTER".into(), &canceled);
@@ -1079,13 +1084,13 @@ fn seed_cleanup(
         );
         let hash = VenueOrderId::new(format!("0x{:064x}", index + 1));
         native
-            .apply(factory.generate_order_submitted(&native, 1.into()))
+            .apply(factory.generate_order_submitted(&native, 1.into(), None))
             .unwrap();
         native
-            .apply(factory.generate_order_accepted(&native, hash, 2.into(), 2.into()))
+            .apply(factory.generate_order_accepted(&native, hash, 2.into(), 2.into(), None))
             .unwrap();
         native
-            .apply(factory.generate_order_canceled(&native, Some(hash), 3.into(), 3.into()))
+            .apply(factory.generate_order_canceled(&native, Some(hash), 3.into(), 3.into(), None))
             .unwrap();
         if retained {
             cache
@@ -1203,7 +1208,7 @@ fn emitted_acceptance_follows_owner_snapshots_without_fifo_eviction() {
         None,
     );
     native
-        .apply(factory.generate_order_submitted(&native, 1.into()))
+        .apply(factory.generate_order_submitted(&native, 1.into(), None))
         .unwrap();
     let target = view(&native);
     assert_eq!(target.ts_accepted(), None);
@@ -1257,7 +1262,7 @@ fn native_observer_keeps_emitted_acceptance_from_the_pre_ack_hash_view() {
         None,
     );
     native
-        .apply(factory.generate_order_submitted(&native, 1.into()))
+        .apply(factory.generate_order_submitted(&native, 1.into(), None))
         .unwrap();
     cache
         .borrow_mut()
@@ -1531,11 +1536,11 @@ fn cold_instrument_cleanup_fixture(
         .price(Price::from("0.010"))
         .build();
     hash_only
-        .apply(factory.generate_order_submitted(&hash_only, 1.into()))
+        .apply(factory.generate_order_submitted(&hash_only, 1.into(), None))
         .unwrap();
     let hash = VenueOrderId::new(format!("0x{:064x}", 1000001));
     hash_only
-        .apply(factory.generate_order_accepted(&hash_only, hash, 2.into(), 2.into()))
+        .apply(factory.generate_order_accepted(&hash_only, hash, 2.into(), 2.into(), None))
         .unwrap();
     client.orders.lock().unwrap().insert(hash, view(&hash_only));
     let opening = OrderTestBuilder::new(OrderType::Limit)
@@ -1556,6 +1561,7 @@ fn cold_instrument_cleanup_fixture(
         LiquiditySide::Maker,
         1.into(),
         1.into(),
+        None,
     ) else {
         unreachable!()
     };
@@ -1689,10 +1695,10 @@ fn history_retention_fixture(
             .price(Price::from("0.040"))
             .build();
         order
-            .apply(factory.generate_order_submitted(&order, 1.into()))
+            .apply(factory.generate_order_submitted(&order, 1.into(), None))
             .unwrap();
         order
-            .apply(factory.generate_order_accepted(&order, hash, 2.into(), 2.into()))
+            .apply(factory.generate_order_accepted(&order, hash, 2.into(), 2.into(), None))
             .unwrap();
         let mut reports = Vec::new();
         for index in 0..fills {
@@ -1710,6 +1716,7 @@ fn history_retention_fixture(
                     LiquiditySide::Taker,
                     (index as u64 + 3).into(),
                     (index as u64 + 3).into(),
+                    None,
                 ))
                 .unwrap();
             reports.push(BufferedFill {
@@ -1745,6 +1752,7 @@ fn history_retention_fixture(
                 Some(hash),
                 ((owner as u64 + 1) * close_step_ns + fills as u64 + 4).into(),
                 ((owner as u64 + 1) * close_step_ns + fills as u64 + 4).into(),
+                None,
             ))
             .unwrap();
         let snapshot = Arc::new(WorkerOrder::capture(&order));
@@ -2008,6 +2016,7 @@ fn report_requests_leave_scheduled_retirement_to_the_native_timer() {
     let cmd = GenerateFillReports::new(
         nautilus_core::UUID4::new(),
         1.into(),
+        None,
         None,
         None,
         None,
@@ -2324,6 +2333,7 @@ fn benchmark_native_position_purge_history() {
                         LiquiditySide::Maker,
                         (index as u64 + 1).into(),
                         (index as u64 + 1).into(),
+                        None,
                     );
                     let OrderEventAny::Filled(fill) = event else {
                         unreachable!()

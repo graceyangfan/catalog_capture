@@ -10,8 +10,8 @@ It has no execution client, authenticated account requests, or candle output.
 
 ## Build and run
 
-Follow the [dependency setup](../getting_started/installation.md) first. The
-Nautilus revision is pinned in the repository's CI workflow.
+Follow the [dependency setup](../getting_started/installation.md) first.
+The recording extension requires the Nautilus 0.72.0 binary option APIs.
 
 ```sh
 ./scripts/cargo.sh build -p catalog-capture-cli --no-default-features --features venue-lighter-ext
@@ -79,6 +79,72 @@ makes the boundary value available.
 separate observation start. Up/Down outcomes share a single public Up-priced
 book; the adapter does not invent separate YES/NO token streams.
 
+## What the upstream adapter handles
+
+The recording profile still uses `lighter_binary` and `venue-lighter-ext`.
+Existing selectors and catalog partitions stay valid. NautilusTrader 0.72.0
+provides binary options support in the standard Lighter client. The two
+clients differ in what they publish and how they identify a contract.
+
+| Concern | Upstream Lighter | Recording extension |
+| --- | --- | --- |
+| Discovery | `LighterEventsQuery`, `LighterEvents` and typed event books | Shares one REST quota with boundary candles. Checks tag, window, page completeness, uniqueness and prefetch limits. |
+| Definition | `parse_binary_option_events_instruments` checks assets, payout, precision, increments, trading times and notional limits | Requires a valid book for the selected market, matches book expiry to event end, then adds observation and oracle metadata. |
+| Identity | Uppercase `<symbol>-<market_id>-BO.LIGHTER` with YES pricing | Stores that ID in `info.upstream_instrument_id`. Retains `<market_id>-BINARY.LIGHTER`, raw symbol and Up outcome on all five families. |
+| Book and trades | Channel and request types, wire models, delta and trade conversion. The native handler also recovers books and filters settlement trades. | The combined socket uses the public parsers. It must gate snapshots and check nonces, exclude settlement prints and deduplicate public trades. |
+| Status and close | Binary lifecycle subscriptions use `bo_market_stats` and settlement refreshes | Records exact OI as custom data. Missing OI produces no row. Status and close are outside this profile. |
+| Index | Native index subscriptions accept perpetual and spot instruments | Validates the Up/Down provider and feed, fetches the exact boundary and fans out a shared 1s oracle stream. |
+| Rotation | Provides instrument definitions and market lifecycle notifications | Capture owns prefetch, subscription ownership, definition flush, file sealing, expiry and cache cleanup. |
+
+New definitions use the upstream tradable price bounds. For a 0.01 tick and a
+1 USDC payout, the quoted range is 0.01 through 0.99. The 0 and 1 settlement
+values remain distinct from tradable prices. Old definitions stay on disk.
+Use the latest definition by `ts_init` and use the upstream ID for joins only.
+For older rows without this field, derive the ID with the upstream
+`format_binary_option_instrument_id(raw_symbol, market_id)` helper.
+
+Upstream bulk parsing skips unsupported books. Capture treats a skipped
+selected book as a discovery error so the existing subscriptions survive and
+the actor can retry. A positive signed 64-bit market ID is required. The
+extension uses a short-lived market registry for each definition and retains
+only the selected catalog metadata.
+
+Rust callers that imported `models::BinaryEvent` or `models::BinaryMarket`
+should use `upstream::http::models::LighterEvent` and its
+`order_books[i].order_book` field. Decode the event's JSON metadata as
+`BinaryMetadata` only after selecting an Up/Down market. `BinaryStats.status`
+now uses `LighterMarketStatus`. These changes affect Rust callers only.
+
+### Where behavior still overlaps
+
+The comparison below uses NautilusTrader `20ecc36cb`. Source paths are
+relative to `crates/adapters/lighter/src` unless indicated.
+
+| Shared behavior | Why Capture still has local code | What would allow removal |
+| --- | --- | --- |
+| Event requests and pagination | `http/client.rs` offers `get_events` and `request_events`. The latter keeps the first duplicate event and can return a partial list on a repeated cursor. Capture rejects an ambiguous or incomplete rolling result. Both events and boundary candles use the same HTTP quota. | Add strict pagination and the Up/Down boundary endpoint to the same upstream HTTP client. |
+| Book synchronization | `book/sync.rs` keeps the full book and checks `begin_nonce` internally. The tracker is private. Capture stores only the last nonce, rejects regressions, advances through empty updates and requests a fresh snapshot on reconnect. | Route the public streams through the native socket once it can also supply the required oracle and OI semantics, or expose the sequence check independently. |
+| Trade filtering | `websocket/handler.rs` filters `MarketSettlement` before producing public trades. Calling the standalone tick converter bypasses that handler. Capture also checks each print's market and retains a bounded set of native trade IDs across reconnects. | Expose filtered, market-validated batch conversion or consume the native trade stream. Keep replay deduplication until proven equivalent. |
+| OI | `LighterWebSocketClient::subscribe_binary_option_market_stats` already delivers typed stats. `http/models.rs` requires an `open_interest` decimal. The recorder also accepts partial stats and distinguishes an omitted value from an observed zero. | Expose optional OI through the data client. Keep the existing custom Parquet identity or migrate readers together. |
+| File sealing | The upstream Parquet streaming writer stages Feather files for promotion. Capture writes Parquet segments directly and seals only the removed partitions while successor files stay open. | Keep this recording policy in Capture. Standard market streams share the HIP-4 partition sealing implementation. OI uses the custom data key. |
+
+### When the extension can shrink further
+
+A consumer that needs only new books, trades and contract lifecycle events
+can use the standard Lighter adapter with native IDs. A recorder that must
+append to existing partitions also needs a consistent ID mapping for
+definitions, deltas, trades, OI and oracle prices. Running both clients under
+the same venue in one node would make subscription routing ambiguous.
+
+A native replacement needs a public way to consume binary OI updates with
+missing-value semantics and a source-verified Up/Down oracle including the
+boundary query. At that point a single client could own socket recovery and
+lifecycle subscriptions. Test a fixed market, shared-source rollover and a
+reconnect through catalog readback before switching. Map every data family and
+the OI partition key together to avoid splitting existing histories. File
+rotation and retention policy remain in Capture. Inventory commissions affect
+execution reports and positions only. Public trades retain gross size.
+
 ## Rotation and file boundaries
 
 Discovery uses standard `RequestInstruments`/`InstrumentsResponse`. Venue HTTP
@@ -128,8 +194,10 @@ Fixtures cover five-family catalog round trips, Decimal precision, missing/zero
 OI, duplicate trades, settlement filtering, shared oracle owners, nonce gaps,
 reconnect/epoch fencing, reset, exact start boundaries, pagination limits and
 expiry cleanup despite non-zero OI. Accelerated rotation tests use the real
-LiveNode, capture actor and parquet catalog, including a stale HTTP response
-crossing expiry and a successor that continues writing while old files seal.
+LiveNode, capture actor and Parquet catalog. The successor receives an empty
+trade snapshot, then its first trade twice after the boundary. Readback requires
+one copy and replays both books. A stale HTTP response crosses expiry while
+the successor continues writing and the old files seal.
 
 An opt-in mainnet smoke test selects a current ETH market, records for 20
 seconds, then reads the catalog and replays the book. It removes its temporary
@@ -148,11 +216,22 @@ LIGHTER_TEST_GENERATIONS=3 \
 ./scripts/cargo.sh test -p nautilus-lighter-ext --test live_capture rolling_catalog_readback -- --ignored --nocapture
 ```
 
-The readback test checks every family's presence, start prices, canonical OI
-identity, trade deduplication, 16-place oracle values, retired cache audit,
-book replay and the absence of unfinished files. Reports go to stdout.
+For a single boundary, use `LIGHTER_TEST_GENERATIONS=2`. Start before the
+prefetch interval and stop after the next start price and live updates arrive.
+Set `LIGHTER_TEST_ACTIVE=1` to check sealed markets while the successor files
+are still open. Unset it for the final check after graceful shutdown.
 
-Readback verifies every selected market and data family after graceful shutdown.
+Readback checks contiguous windows separately for BTC and ETH, successor
+prefetch and boundary updates, native ID mapping, expiry and cache purge order,
+five-family presence, canonical OI identity, trade deduplication, 16-place
+oracle updates after the start, book replay and unfinished files.
+
+For each market the latest receipt (`ts_init`) of each stream must fall within
+the observation window. During recording the test checks that expired markets
+have no open partitions. After shutdown it checks every market and partition.
+The strict check reports markets without trades after replaying all books.
+Short runs can end before the first trade. Compare public trades and minute
+volumes for the same interval before diagnosing a missing subscription.
 A short smoke or two-boundary run does not establish multi-hour stability or
 forced-disconnect recovery. Keep raw operational recordings outside versioned docs.
 
@@ -173,6 +252,4 @@ Use the automatic profile above for continuous recording.
 - [Official Python SDK EventApi](https://github.com/elliottech/lighter-python/blob/56b3537cd311117a5a665d74db4c2cce7da155de/docs/EventApi.md)
 - [Official Python SDK UpdownApi](https://github.com/elliottech/lighter-python/blob/56b3537cd311117a5a665d74db4c2cce7da155de/docs/UpdownApi.md)
 
-The SDK is a protocol reference, not a runtime dependency. As upstream gains
-binary support, individual extension endpoints/parsers can be replaced while
-preserving Nautilus data types, identifiers and capture contracts.
+The SDK serves as a protocol reference. Recording uses the Rust adapter directly.

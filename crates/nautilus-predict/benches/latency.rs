@@ -38,6 +38,7 @@ fn bench_latency(c: &mut Criterion) {
         UnixNanos::from(1),
         UnixNanos::from(1),
         false,
+        None,
     );
     let disabled: Option<PredictLatency> = None;
     c.bench_function("latency/disabled_branch", |b| {

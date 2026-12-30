@@ -232,7 +232,7 @@ async fn run_reports(submitted: u32) {
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     order
-        .apply(factory.generate_order_submitted(&order, UnixNanos::from(1u64)))
+        .apply(factory.generate_order_submitted(&order, UnixNanos::from(1u64), None))
         .unwrap();
     order
         .apply(factory.generate_order_accepted(
@@ -240,6 +240,7 @@ async fn run_reports(submitted: u32) {
             VenueOrderId::new(HASH),
             UnixNanos::from(2u64),
             UnixNanos::from(2u64),
+            None,
         ))
         .unwrap();
     cache
@@ -321,6 +322,7 @@ async fn run_reports(submitted: u32) {
             Some(VenueOrderId::new(HASH)),
             UnixNanos::from(OBSERVED),
             UnixNanos::from(OBSERVED),
+            None,
         ));
         assert_eq!(
             cache

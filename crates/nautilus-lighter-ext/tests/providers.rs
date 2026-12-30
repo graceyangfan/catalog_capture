@@ -26,7 +26,10 @@ use axum::{
     routing::get,
 };
 use nautilus_core::time::get_atomic_clock_realtime;
-use nautilus_lighter_ext::{LighterBinaryDataClientConfig, http::LighterBinaryHttpClient};
+use nautilus_lighter_ext::{
+    LighterBinaryDataClientConfig, http::LighterBinaryHttpClient, models::MarketContext,
+};
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
 #[derive(Clone)]
 struct Fixture {
@@ -180,4 +183,117 @@ async fn rolling_discovery_rejects_truncated_pagination() {
     assert!(result.unwrap_err().to_string().contains("twenty pages"));
     assert_eq!(calls.load(Ordering::Acquire), 20);
     server.abort();
+}
+
+fn synthetic_event() -> Value {
+    serde_json::from_str(include_str!("../test_data/synthetic_updown_event.json")).unwrap()
+}
+
+async fn discover(events: Vec<Value>) -> anyhow::Result<Vec<MarketContext>> {
+    discover_with_known(events, &HashMap::new()).await
+}
+
+async fn discover_with_known(
+    events: Vec<Value>,
+    known: &HashMap<u64, MarketContext>,
+) -> anyhow::Result<Vec<MarketContext>> {
+    let response = json!({"code": 200, "events": events}).to_string();
+    let router = Router::new().route("/events", get(move || async move { response }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let config = LighterBinaryDataClientConfig {
+        base_url_http: Some(format!("http://{}", listener.local_addr()?)),
+        ..Default::default()
+    };
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let result = LighterBinaryHttpClient::new(&config)?
+        .request_universe(
+            &["sample-updown-15m".into()],
+            30,
+            known,
+            45_000_000_000_u64.into(),
+        )
+        .await;
+    server.abort();
+    result
+}
+
+#[tokio::test]
+async fn upstream_book_rules_and_catalog_identity_survive_prefetch() {
+    use nautilus_model::instruments::InstrumentAny;
+
+    let contexts = discover(vec![synthetic_event()]).await.unwrap();
+    assert_eq!(contexts.len(), 1);
+    let InstrumentAny::BinaryOption(binary) = &contexts[0].instrument else {
+        panic!("expected a binary option");
+    };
+    assert_eq!(binary.id.to_string(), "9001-BINARY.LIGHTER");
+    assert_eq!(binary.raw_symbol.as_str(), "Sample-Window");
+    assert_eq!(binary.outcome.unwrap().as_str(), "Up");
+    assert_eq!(binary.min_price.unwrap().to_string(), "0.001");
+    assert_eq!(binary.max_price.unwrap().to_string(), "0.999");
+    assert_eq!(binary.max_notional.unwrap().as_decimal(), Decimal::from(70));
+    assert_eq!(binary.activation_ns.as_u64(), 10_000_000_000);
+    assert_eq!(binary.expiration_ns.as_u64(), 960_000_000_000);
+    let info = binary.info.as_ref().unwrap();
+    assert_eq!(info["observation_start_ms"], 60000);
+    assert_eq!(
+        info["upstream_instrument_id"],
+        "SAMPLE-WINDOW-9001-BO.LIGHTER"
+    );
+    assert_eq!(info["event_tag"], "sample-updown-15m");
+    assert!(!info.contains_key("start_price"));
+    assert!(!info.contains_key("creator_account_index"));
+}
+
+#[tokio::test]
+async fn invalid_or_ambiguous_books_fail_discovery_instead_of_silently_disappearing() {
+    for (field, value) in [
+        ("settlement_cap", 999),
+        ("quote_asset_id", 55),
+        ("price_decimals", 2),
+        ("end_timestamp", 970000),
+    ] {
+        let mut event = synthetic_event();
+        event["order_books"][0][field] = json!(value);
+        let error = discover(vec![event]).await.unwrap_err();
+        assert!(error.to_string().contains("9001"), "{field}: {error:#}");
+    }
+    let error = discover(vec![synthetic_event(), synthetic_event()])
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("ambiguous"));
+}
+
+#[test]
+fn binary_market_ids_must_fit_the_upstream_positive_signed_index() {
+    use nautilus_lighter_ext::common::{
+        instrument_id, open_interest_data_type, open_interest_market,
+    };
+
+    for id in [0, u64::MAX] {
+        assert!(instrument_id(id).is_err());
+        assert!(open_interest_market(&open_interest_data_type(id)).is_err());
+        assert!(
+            LighterBinaryDataClientConfig {
+                market_ids: vec![id],
+                ..Default::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn rolling_refresh_rejects_an_oracle_change_for_a_subscribed_market() {
+    let market = discover(vec![synthetic_event()])
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let known = HashMap::from([(market.market_id, market)]);
+    let mut event = synthetic_event();
+    event["metadata"]["feed_id"] = json!("other-feed");
+    let error = discover_with_known(vec![event], &known).await.unwrap_err();
+    assert!(error.to_string().contains("oracle identity"));
 }

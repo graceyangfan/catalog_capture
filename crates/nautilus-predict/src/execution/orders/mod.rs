@@ -147,9 +147,9 @@ impl PredictExecutionClient {
         let event = factory.generate_order_modify_denied(
             &order,
             "Predict atomic order modification is unsupported; cancel then replace explicitly",
+            now,
+            now,
             Some(cmd.command_id),
-            now,
-            now,
         );
         self.emitter.try_send_order_event(event)?;
         Ok(())
@@ -248,6 +248,7 @@ impl PredictExecutionClient {
                         &order,
                         &reason.to_string(),
                         self.clock.get_time_ns(),
+                        Some(cmd.command_id),
                     ))?;
                 return Ok(());
             }
@@ -280,6 +281,7 @@ impl PredictExecutionClient {
                     None,
                     None,
                     false,
+                    Some(cmd.command_id),
                 ),
             );
             order.apply(event.clone())?;
@@ -321,7 +323,8 @@ impl PredictExecutionClient {
         if let Some(event) = normalization {
             self.emitter.try_send_order_event(event)?;
         }
-        self.emitter.try_emit_order_submitted(&order)?;
+        self.emitter
+            .try_emit_order_submitted(&order, Some(cmd.command_id))?;
         guard.retain = true; // A queued native Submitted event must retain ownership through shutdown.
         // Native callbacks replace this view. Avoid rebuilding the read-heavy map and
         // discarding fresh protocol metadata on every command for the same definition.
@@ -343,6 +346,7 @@ impl PredictExecutionClient {
             .get_cloned(&instrument.id())
             .expect("instrument installed");
         let worker = SubmitWorker {
+            command_id: cmd.command_id,
             command_started,
             signer: Arc::clone(signer),
             order: Arc::new(order),

@@ -102,6 +102,7 @@ fn dispatch_order_queries(
                         clock.get_time_ns(),
                         None,
                         None,
+                        None,
                     ))
             })
             .collect::<Vec<_>>()
@@ -267,6 +268,7 @@ impl PredictExecutionClient {
                         core.account_id,
                         UUID4::new(),
                         clock.get_time_ns(),
+                        None,
                         None,
                         None,
                     )),

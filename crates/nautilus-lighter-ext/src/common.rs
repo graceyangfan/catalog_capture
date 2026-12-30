@@ -13,12 +13,20 @@
 // -------------------------------------------------------------------------------------------------
 
 use anyhow::Context;
+pub use nautilus_lighter::common::consts::LIGHTER;
+use nautilus_lighter::common::parse::price_from_decimal;
 use nautilus_model::{data::DataType, identifiers::InstrumentId, types::Price};
 use rust_decimal::{Decimal, RoundingStrategy};
 
-pub const LIGHTER: &str = "LIGHTER";
+pub(crate) fn market_index(market_id: u64) -> anyhow::Result<i64> {
+    let index = i64::try_from(market_id).context("Lighter market ID exceeds i64")?;
+    anyhow::ensure!(index > 0, "expected positive Lighter market ID");
+    Ok(index)
+}
+
 pub fn instrument_id(market_id: u64) -> anyhow::Result<InstrumentId> {
-    InstrumentId::from_as_ref(format!("{market_id}-BINARY.LIGHTER")).map_err(Into::into)
+    market_index(market_id)?;
+    InstrumentId::from_as_ref(format!("{market_id}-BINARY.{LIGHTER}")).map_err(Into::into)
 }
 pub fn market_id(id: InstrumentId) -> anyhow::Result<u64> {
     anyhow::ensure!(
@@ -39,10 +47,10 @@ pub fn market_id(id: InstrumentId) -> anyhow::Result<u64> {
 }
 pub fn oracle_price(value: Decimal) -> anyhow::Result<Price> {
     anyhow::ensure!(value > Decimal::ZERO, "oracle must be positive");
-    Ok(Price::from_decimal_dp(
+    price_from_decimal(
         value.round_dp_with_strategy(16, RoundingStrategy::MidpointNearestEven),
         16,
-    )?)
+    )
 }
 pub fn open_interest_data_type(market_id: u64) -> DataType {
     DataType::new("LighterOpenInterest", None, Some(market_id.to_string()))
@@ -56,6 +64,7 @@ pub fn open_interest_market(data_type: &DataType) -> anyhow::Result<u64> {
         .identifier()
         .context("OI requires a canonical market ID identifier")?;
     let market: u64 = id.parse()?;
+    market_index(market)?;
     anyhow::ensure!(
         *data_type == open_interest_data_type(market),
         "non-canonical OI selector {data_type}"
@@ -71,6 +80,21 @@ pub fn validate_updown_tag(tag: &str) -> anyhow::Result<()> {
                 .bytes()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
         "invalid Lighter 15m event tag {tag}"
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_universe(tags: &[String], prefetch_secs: u64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !tags.is_empty() && tags.len() <= 2 && prefetch_secs <= 300,
+        "invalid Lighter rolling instrument request"
+    );
+    for tag in tags {
+        validate_updown_tag(tag)?;
+    }
+    anyhow::ensure!(
+        tags.len() == 1 || tags[0] != tags[1],
+        "duplicate Lighter event tag"
     );
     Ok(())
 }

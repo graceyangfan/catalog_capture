@@ -171,7 +171,7 @@ impl PredictExecutionClient {
                 })
                 .filter(|order| seen.insert(order.client_order_id()))
                 .map(|order| {
-                    let mut cancel = CancelOrder::new(
+                    CancelOrder::new(
                         cmd.trader_id,
                         Some(self.core.client_id),
                         order.strategy_id(),
@@ -182,9 +182,8 @@ impl PredictExecutionClient {
                         cmd.ts_init,
                         cmd.params.clone(),
                         cmd.correlation_id,
-                    );
-                    cancel.causation_id = cmd.causation_id;
-                    cancel
+                        cmd.causation_id,
+                    )
                 })
                 .collect::<Vec<_>>()
         };
@@ -265,9 +264,9 @@ impl PredictExecutionClient {
                     .try_send_order_event(factory.generate_order_cancel_denied(
                         &order,
                         &error.to_string(),
+                        now,
+                        now,
                         Some(cmd.command_id),
-                        now,
-                        now,
                     ))?;
                 Ok(None)
             }

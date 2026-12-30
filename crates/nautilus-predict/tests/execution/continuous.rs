@@ -106,41 +106,31 @@ impl Continuous {
             return;
         }
         let order = if self.taker {
-            self.order().market(
-                self.instrument,
-                if self.round.is_multiple_of(2) {
+            self.order()
+                .market()
+                .instrument_id(self.instrument)
+                .order_side(if self.round.is_multiple_of(2) {
                     OrderSide::Buy
                 } else {
                     OrderSide::Sell
-                },
-                Quantity::from(100),
-                Some(TimeInForce::Gtc),
-                Some(false),
-                Some(false),
-                None,
-                None,
-                None,
-                None,
-            )
+                })
+                .quantity(Quantity::from(100))
+                .time_in_force(TimeInForce::Gtc)
+                .reduce_only(false)
+                .quote_quantity(false)
+                .call()
         } else {
-            self.order().limit(
-                self.instrument,
-                OrderSide::Buy,
-                Quantity::from(100),
-                Price::from("0.010"),
-                Some(TimeInForce::Gtc),
-                None,
-                Some(true),
-                Some(false),
-                Some(false),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
+            self.order()
+                .limit()
+                .instrument_id(self.instrument)
+                .order_side(OrderSide::Buy)
+                .quantity(Quantity::from(100))
+                .price(Price::from("0.010"))
+                .time_in_force(TimeInForce::Gtc)
+                .post_only(true)
+                .reduce_only(false)
+                .quote_quantity(false)
+                .call()
         };
         self.current = Some(order.client_order_id());
         let at = Instant::now();
@@ -531,10 +521,10 @@ async fn run_market_data(
             .build();
         let hash = VenueOrderId::new(format!("0x{:064x}", index + 1));
         order
-            .apply(factory.generate_order_submitted(&order, 1.into()))
+            .apply(factory.generate_order_submitted(&order, 1.into(), None))
             .unwrap();
         order
-            .apply(factory.generate_order_accepted(&order, hash, 2.into(), 2.into()))
+            .apply(factory.generate_order_accepted(&order, hash, 2.into(), 2.into(), None))
             .unwrap();
         cache
             .borrow_mut()
@@ -601,6 +591,7 @@ async fn run_market_data(
                     account_id(),
                     nautilus_core::UUID4::new(),
                     get_atomic_clock_realtime().get_time_ns(),
+                    None,
                     None,
                     None,
                 ))
@@ -688,6 +679,7 @@ async fn run_market_data(
                     account_id(),
                     UUID4::new(),
                     get_atomic_clock_realtime().get_time_ns(),
+                    None,
                     None,
                     None,
                 ))
@@ -1046,6 +1038,7 @@ async fn run_market_data(
                 account_id(),
                 nautilus_core::UUID4::new(),
                 get_atomic_clock_realtime().get_time_ns(),
+                None,
                 None,
                 None,
             ))

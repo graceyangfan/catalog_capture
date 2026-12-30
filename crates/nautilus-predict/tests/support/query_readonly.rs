@@ -225,14 +225,17 @@ pub async fn run(config: RelayConfig) -> anyhow::Result<()> {
         )?)
         .build();
     let factory = OrderEventFactory::new(trader_id, account_id, AccountType::Cash, None);
-    stale.apply(
-        factory.generate_order_submitted(&stale, get_atomic_clock_realtime().get_time_ns()),
-    )?;
+    stale.apply(factory.generate_order_submitted(
+        &stale,
+        get_atomic_clock_realtime().get_time_ns(),
+        None,
+    ))?;
     let accepted = factory.generate_order_accepted(
         &stale,
         VenueOrderId::new(hash),
         get_atomic_clock_realtime().get_time_ns(),
         get_atomic_clock_realtime().get_time_ns(),
+        None,
     );
     let engine = live.kernel().exec_engine.clone();
     let journal = Rc::new(RefCell::new(vec![]));

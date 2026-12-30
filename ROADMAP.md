@@ -20,7 +20,7 @@ revision before using it in CI, and validate affected Rust feature combinations.
 
 ### Retiring the Nautilus fork
 
-The migration targets official `develop` at `32da20f64`. Use the upstream
+The migration targets official `develop` at `20ecc36cb`. Use the upstream
 Binance book sync, Hyperliquid and Polymarket instrument requests, session
 lifecycle and fee model API directly. During reconnects, check transport health
 separately from session establishment.

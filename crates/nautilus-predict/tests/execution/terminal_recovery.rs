@@ -39,14 +39,15 @@ fn recovery_order(row: &Value, quote: bool) -> OrderAny {
                 None,
                 1.into(),
                 1.into(),
+                None,
             ))
             .unwrap();
     }
     order
-        .apply(factory.generate_order_submitted(&order, 10.into()))
+        .apply(factory.generate_order_submitted(&order, 10.into(), None))
         .unwrap();
     order
-        .apply(factory.generate_order_accepted(&order, hash, 100.into(), 100.into()))
+        .apply(factory.generate_order_accepted(&order, hash, 100.into(), 100.into(), None))
         .unwrap();
     order
 }
@@ -64,6 +65,7 @@ fn pending(order: &OrderAny, status: OrderStatus) -> OrderEventAny {
             1_500_000.into(),
             false,
             order.venue_order_id(),
+            None,
         )),
         OrderStatus::PendingUpdate => OrderEventAny::PendingUpdate(OrderPendingUpdate::new(
             order.trader_id(),
@@ -76,6 +78,7 @@ fn pending(order: &OrderAny, status: OrderStatus) -> OrderEventAny {
             1_500_000.into(),
             false,
             order.venue_order_id(),
+            None,
             None,
         )),
         _ => panic!("expected pending command"),
@@ -250,6 +253,7 @@ async fn filled_atomic_remainder_closes_pending_commands_and_replays_without_new
                             UnixNanos::default(),
                             Some(original.instrument_id()),
                             original.venue_order_id(),
+                            None,
                             None,
                             None,
                             None,
@@ -717,6 +721,7 @@ async fn recorded_partial_rejection_requires_independent_terminal_confirmation()
                     OBSERVED.into(),
                     None,
                     None,
+                    None,
                 ))
                 .unwrap();
             timeout(Duration::from_secs(2), async {
@@ -880,6 +885,7 @@ async fn recorded_rest_execution_survives_a_newer_wallet_terminal() {
                 own.venue_order_id(),
                 UUID4::new(),
                 OBSERVED.into(),
+                None,
                 None,
                 None,
             ))

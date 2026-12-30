@@ -353,18 +353,16 @@ impl ExitStrategy {
                 }
                 self.entry_sent = true;
                 if self.market_entry {
-                    let order = self.order().market(
-                        self.instrument,
-                        OrderSide::Buy,
-                        quantity,
-                        Some(TimeInForce::Fok),
-                        None,
-                        Some(false),
-                        None,
-                        None,
-                        None,
-                        Some(self.entry),
-                    );
+                    let order = self
+                        .order()
+                        .market()
+                        .instrument_id(self.instrument)
+                        .order_side(OrderSide::Buy)
+                        .quantity(quantity)
+                        .time_in_force(TimeInForce::Fok)
+                        .quote_quantity(false)
+                        .client_order_id(self.entry)
+                        .call();
                     let quote = self.cache().quote(&self.instrument).unwrap();
                     let reference = quote.ask_price.to_string();
                     self.journal.borrow_mut().push(json!({"type":"NativeMarketEntrySubmitted","clientOrderId":self.entry.to_string(),"reference":reference,"quantity":quantity.to_string(),"slippageBps":300,"observedBid":quote.bid_price.to_string(),"observedAsk":quote.ask_price.to_string(),"tsInit":quote.ts_init.as_u64()}));
@@ -378,24 +376,19 @@ impl ExitStrategy {
                     self.submit_order(order, None, Some(ClientId::new("PREDICT")), Some(params))?;
                     return Ok(());
                 }
-                let order = self.order().limit(
-                    self.instrument,
-                    OrderSide::Buy,
-                    quantity,
-                    price,
-                    Some(TimeInForce::Gtc),
-                    None,
-                    Some(!self.taker_entry),
-                    Some(false),
-                    Some(false),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(self.entry),
-                );
+                let order = self
+                    .order()
+                    .limit()
+                    .instrument_id(self.instrument)
+                    .order_side(OrderSide::Buy)
+                    .quantity(quantity)
+                    .price(price)
+                    .time_in_force(TimeInForce::Gtc)
+                    .post_only(!self.taker_entry)
+                    .reduce_only(false)
+                    .quote_quantity(false)
+                    .client_order_id(self.entry)
+                    .call();
                 self.journal.borrow_mut().push(
                     json!({"type":"NativeEntrySubmitted","clientOrderId":self.entry.to_string()}),
                 );
@@ -576,18 +569,16 @@ impl ExitStrategy {
                     .unwrap()
                     .size_precision(),
             )?;
-            let order = self.order().market(
-                self.instrument,
-                OrderSide::Sell,
-                quantity,
-                Some(TimeInForce::Gtc),
-                Some(false),
-                Some(false),
-                None,
-                None,
-                None,
-                None,
-            );
+            let order = self
+                .order()
+                .market()
+                .instrument_id(self.instrument)
+                .order_side(OrderSide::Sell)
+                .quantity(quantity)
+                .time_in_force(TimeInForce::Gtc)
+                .reduce_only(false)
+                .quote_quantity(false)
+                .call();
             self.taker = Some(order.client_order_id());
             self.journal
                 .borrow_mut()
@@ -614,24 +605,18 @@ impl ExitStrategy {
                     .unwrap()
                     .size_precision(),
             )?;
-            let order = self.order().limit(
-                self.instrument,
-                OrderSide::Sell,
-                quantity,
-                Price::from_decimal_dp(price, precision)?,
-                Some(TimeInForce::Gtc),
-                None,
-                Some(true),
-                Some(false),
-                Some(false),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            );
+            let order = self
+                .order()
+                .limit()
+                .instrument_id(self.instrument)
+                .order_side(OrderSide::Sell)
+                .quantity(quantity)
+                .price(Price::from_decimal_dp(price, precision)?)
+                .time_in_force(TimeInForce::Gtc)
+                .post_only(true)
+                .reduce_only(false)
+                .quote_quantity(false)
+                .call();
             self.maker = Some(order.client_order_id());
             self.journal.borrow_mut().push(json!({"type":"MakerTakeProfitSubmitted","price":price.to_string(),"quantity":qty.to_string(),"entryAverage":avg.to_string(),
                 "entryCashCost":self.entry_cost.to_string(),"realizedNetProceeds":self.realized_proceeds.to_string(),

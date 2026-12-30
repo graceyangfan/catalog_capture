@@ -18,10 +18,10 @@ env:
   CARGO_FORK_AUTO_UPDATE: "0"
   CARGO_BUILD_GC_ENABLED: "false"
   # Keep in sync with rust-toolchain.toml / workspace.package.rust-version
-  RUSTUP_TOOLCHAIN: 1.100.1
+  RUSTUP_TOOLCHAIN: 1.101.0
   # Immutable project fork baseline, shared with bootstrap-deps.sh.
   NAUTILUS_TRADER_REPOSITORY: graceyangfan/nautilus_trader
-  NAUTILUS_TRADER_REF: 5463c7340e652c65c9821fed8e8be088e8c48775
+  NAUTILUS_TRADER_REF: 2530053650268d33c79ce120bbdf426a03ecac22
 
 jobs:
   pre-commit:
@@ -44,7 +44,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
+          toolchain: 1.101.0
           components: rustfmt, clippy
 
       - name: Install project Cargo
@@ -65,7 +65,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.15"
 
       - name: Install offline validation tools
         run: pip install pre-commit predict-sdk==0.0.22 requests websocket-client websockets python-dotenv
@@ -106,7 +106,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
+          toolchain: 1.101.0
           components: rustfmt, clippy
 
       - name: Install project Cargo
@@ -190,7 +190,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
+          toolchain: 1.101.0
 
       - name: Install project Cargo
         working-directory: catalog_capture
@@ -229,12 +229,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.15"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.100.1
+          toolchain: 1.101.0
 
       - name: Install Native build dependencies
         run: |
@@ -248,7 +248,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             nautilus_trader_quantity_commission/target
-          key: native-${{ runner.os }}-${{ runner.arch }}-rust1.100.1-cp313-${{ env.NAUTILUS_TRADER_REF }}-${{ hashFiles('nautilus_trader_quantity_commission/Cargo.lock', 'nautilus_trader_quantity_commission/python/pyproject.toml') }}
+          key: native-${{ runner.os }}-${{ runner.arch }}-rust1.101.0-cp315-${{ env.NAUTILUS_TRADER_REF }}-${{ hashFiles('nautilus_trader_quantity_commission/Cargo.lock', 'nautilus_trader_quantity_commission/python/pyproject.toml') }}
 
       - name: Build pinned Native Python extension
         working-directory: nautilus_trader_quantity_commission/python

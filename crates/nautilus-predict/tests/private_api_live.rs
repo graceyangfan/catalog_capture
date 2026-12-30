@@ -335,6 +335,7 @@ async fn mainnet_privy_private_api_and_native_account_read_only() -> anyhow::Res
             None,
             None,
             None,
+            None,
         ))
         .ok_or_else(|| anyhow::anyhow!("native position report task unavailable"))?;
     tokio::spawn(task.collection).await?;

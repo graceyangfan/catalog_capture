@@ -198,6 +198,7 @@ async fn recorded_flat_history_does_not_block_readonly_reconnect_query_account()
         None,
         None,
         None,
+        None,
     );
     bulk.start = Some(UnixNanos::from(1));
     assert!(
@@ -285,6 +286,7 @@ async fn recorded_flat_history_does_not_block_readonly_reconnect_query_account()
             account_id(),
             UUID4::new(),
             UnixNanos::default(),
+            None,
             None,
             None,
         ))

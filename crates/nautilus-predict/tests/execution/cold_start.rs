@@ -582,6 +582,7 @@ async fn run_lifecycle(
                         get_atomic_clock_realtime().get_time_ns(),
                         None,
                         None,
+                        None,
                     ))
                     .unwrap();
                 barrier(
@@ -709,6 +710,7 @@ async fn run_lifecycle(
                         account_id(),
                         UUID4::new(),
                         get_atomic_clock_realtime().get_time_ns(),
+                        None,
                         None,
                         None,
                     ))

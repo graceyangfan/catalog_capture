@@ -42,17 +42,24 @@ async fn rejected_settlement_recovers_canceled_order_net_inventory_once_after_re
     let original = order(1);
     let mut own = OrderAny::try_from(original.init_event().clone()).unwrap();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
-    own.apply(factory.generate_order_submitted(&own, 10.into()))
+    own.apply(factory.generate_order_submitted(&own, 10.into(), None))
         .unwrap();
     own.apply(factory.generate_order_accepted(
         &own,
         VenueOrderId::new(format!("{hash:#x}")),
         100.into(),
         100.into(),
+        None,
     ))
     .unwrap();
-    own.apply(factory.generate_order_canceled(&own, own.venue_order_id(), 101.into(), 101.into()))
-        .unwrap();
+    own.apply(factory.generate_order_canceled(
+        &own,
+        own.venue_order_id(),
+        101.into(),
+        101.into(),
+        None,
+    ))
+    .unwrap();
     cache
         .borrow_mut()
         .add_order(own.clone(), None, Some(ClientId::from("PREDICT")), false)
@@ -161,6 +168,7 @@ async fn rejected_settlement_recovers_canceled_order_net_inventory_once_after_re
             account_id(),
             UUID4::new(),
             OBSERVED.into(),
+            None,
             None,
             None,
         ))
@@ -378,11 +386,11 @@ async fn strategy_exit_after_settlement(recover: bool) {
         .price(Price::from("0.010"))
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
-    own.apply(factory.generate_order_submitted(&own, now))
+    own.apply(factory.generate_order_submitted(&own, now, None))
         .unwrap();
-    own.apply(factory.generate_order_accepted(&own, format!("{hash:#x}").into(), now, now))
+    own.apply(factory.generate_order_accepted(&own, format!("{hash:#x}").into(), now, now, None))
         .unwrap();
-    own.apply(factory.generate_order_canceled(&own, own.venue_order_id(), now, now))
+    own.apply(factory.generate_order_canceled(&own, own.venue_order_id(), now, now, None))
         .unwrap();
     let cache = live.kernel().cache.clone();
     cache

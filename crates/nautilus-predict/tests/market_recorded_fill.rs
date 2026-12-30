@@ -80,10 +80,10 @@ fn recorded_valid_market_parameter_matrix_preserves_zero_match_rejections() {
             .build();
         let hash = VenueOrderId::new(request["hash"].as_str().unwrap());
         order
-            .apply(factory.generate_order_submitted(&order, 1.into()))
+            .apply(factory.generate_order_submitted(&order, 1.into(), None))
             .unwrap();
         order
-            .apply(factory.generate_order_accepted(&order, hash, 2.into(), 2.into()))
+            .apply(factory.generate_order_accepted(&order, hash, 2.into(), 2.into(), None))
             .unwrap();
 
         // The sanitized projection omits envelope identity. Restore only those

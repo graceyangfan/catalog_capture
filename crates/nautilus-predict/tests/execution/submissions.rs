@@ -254,12 +254,15 @@ async fn wallet_before_http_accepts_yes_and_no_and_preserves_burst_fill_cancel()
             ],
         ));
         let (mut client, mut rx, cache, _portfolio, order) = connected(&server, index).await;
-        client.submit_order(submit(&order)).unwrap();
+        let command = submit(&order);
+        let command_id = command.command_id;
+        client.submit_order(command).unwrap();
         assert!(client.submit_order(submit(&order)).is_err());
         let first = next(&mut rx).await;
         assert!(matches!(
-            first,
-            ExecutionEvent::Order(OrderEventAny::Submitted(_))
+            &first,
+            ExecutionEvent::Order(OrderEventAny::Submitted(event))
+                if event.causation_id == Some(command_id)
         ));
         let mut engine = engine(&cache);
         apply(&mut engine, &first);
@@ -1297,6 +1300,7 @@ async fn sdk_range_salt_collision_preserves_original_owner_and_never_reposts_has
                 let event = next(&mut rx).await;
                 if let ExecutionEvent::Order(OrderEventAny::Rejected(rejected)) = &event {
                     if number == 2 {
+                        assert_eq!(rejected.causation_id, Some(UUID4::from(command_id)));
                         assert!(
                             rejected
                                 .reason
@@ -1451,6 +1455,7 @@ fn query_nonce_account(client: &PredictExecutionClient) {
             account_id(),
             UUID4::new(),
             UnixNanos::default(),
+            None,
             None,
             None,
         ))
@@ -2052,10 +2057,10 @@ async fn restored_order_does_not_trigger_an_adapter_funds_audit() {
     let mut restored = metadata_order(50, 1);
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     restored
-        .apply(factory.generate_order_submitted(&restored, 1.into()))
+        .apply(factory.generate_order_submitted(&restored, 1.into(), None))
         .unwrap();
     restored
-        .apply(factory.generate_order_accepted(&restored, HASH.into(), 2.into(), 2.into()))
+        .apply(factory.generate_order_accepted(&restored, HASH.into(), 2.into(), 2.into(), None))
         .unwrap();
     cache
         .borrow_mut()
@@ -2422,7 +2427,7 @@ async fn accepted_lock_is_queued_on_native_application_before_background_tasks_r
     let mut engine = engine(&cache);
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     let reads = server.state.requests.lock().unwrap().len();
-    let submitted = factory.generate_order_submitted(&order, OBSERVED.into());
+    let submitted = factory.generate_order_submitted(&order, OBSERVED.into(), None);
     engine.process(&submitted);
     assert!(
         rx.try_recv().is_err(),
@@ -2433,6 +2438,7 @@ async fn accepted_lock_is_queued_on_native_application_before_background_tasks_r
         VenueOrderId::new(format!("0x{}", "11".repeat(32))),
         OBSERVED.into(),
         OBSERVED.into(),
+        None,
     );
     engine.process(&accepted);
     // No await: a background projection cannot have run. Native's live sender

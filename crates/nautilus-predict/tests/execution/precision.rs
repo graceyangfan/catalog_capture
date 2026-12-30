@@ -211,6 +211,7 @@ async fn wallet_atomic_partial_fills_carry_to_full_quantity_and_rest_replays_pre
                     None,
                     None,
                     None,
+                    None,
                 ))
                 .await
                 .unwrap();
@@ -285,6 +286,7 @@ async fn wallet_atomic_partial_fills_carry_to_full_quantity_and_rest_replays_pre
                 None,
                 None,
                 None,
+                None,
             ))
             .await
             .unwrap();
@@ -342,6 +344,7 @@ async fn wallet_atomic_partial_fills_carry_to_full_quantity_and_rest_replays_pre
                 account_id(),
                 UUID4::new(),
                 UnixNanos::default(),
+                None,
                 None,
                 None,
             ))
@@ -430,6 +433,7 @@ async fn projected_legacy_fill_cannot_be_reinterpreted_as_atomic_share_fee_histo
             UUID4::new(),
             UnixNanos::default(),
             Some(instrument_id(1)),
+            None,
             None,
             None,
             None,

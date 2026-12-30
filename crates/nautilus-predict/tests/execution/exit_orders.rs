@@ -467,10 +467,10 @@ pub(super) async fn run_exit_case(
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     entry
-        .apply(factory.generate_order_submitted(&entry, now))
+        .apply(factory.generate_order_submitted(&entry, now, None))
         .unwrap();
     entry
-        .apply(factory.generate_order_accepted(&entry, VenueOrderId::new(HASH), now, now))
+        .apply(factory.generate_order_accepted(&entry, VenueOrderId::new(HASH), now, now, None))
         .unwrap();
     cache
         .borrow_mut()

@@ -95,6 +95,7 @@ async fn socket(ws: WebSocketUpgrade, State(venue): State<Venue>) -> axum::respo
 async fn serve(socket: WebSocket, venue: Venue) {
     let (mut sink, mut stream) = socket.split();
     let mut oracle = false;
+    let mut pending_trade = false;
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     loop {
         tokio::select! {
@@ -106,20 +107,43 @@ async fn serve(socket: WebSocket, venue: Venue) {
                 let channel = command["channel"].as_str().unwrap_or_default();
                 if command["type"] == "unsubscribe" {
                     if channel.starts_with("up_down_candle/") { oracle = false; }
+                    if channel == format!("trade/{NEW}") { pending_trade = false; }
                     continue;
                 }
                 if command["type"] != "subscribe" { continue; }
                 let id = channel.split('/').nth(1).and_then(|id| id.parse::<u64>().ok()).unwrap_or(0);
                 let frame = subscription_frame(channel, id, &mut oracle);
+                if id == NEW && channel.starts_with("trade/") { pending_trade = true; }
                 if sink.send(Message::Text(frame.to_string().into())).await.is_err() { break; }
             }
             _ = tick.tick(), if oracle => {
+                if pending_trade && now() >= venue.boundary {
+                    pending_trade = false;
+                    let trade = synthetic_trade(NEW);
+                    for nonce in [2, 3] {
+                        let frame = json!({
+                            "type": "update/trade", "channel": format!("trade:{NEW}"),
+                            "nonce": nonce, "trades": [trade],
+                        });
+                        if sink.send(Message::Text(frame.to_string().into())).await.is_err() { return; }
+                    }
+                }
                 let mut frame: Value = serde_json::from_str(include_str!("../test_data/update_up_down_candle.json")).unwrap();
                 frame["candles"][0]["timestamp"] = json!(now());
                 if sink.send(Message::Text(frame.to_string().into())).await.is_err() { break; }
             }
         }
     }
+}
+fn synthetic_trade(id: u64) -> Value {
+    let timestamp = now() * 1000;
+    json!({
+        "type": "trade", "market_id": id, "trade_id": id, "tx_hash": "",
+        "size": "4", "price": "0.25", "usd_amount": "1",
+        "ask_id": 1, "bid_id": 2, "ask_client_id": 0, "bid_client_id": 0,
+        "ask_account_id": 11, "bid_account_id": 12, "is_maker_ask": true,
+        "block_height": 0, "timestamp": timestamp, "transaction_time": timestamp,
+    })
 }
 fn subscription_frame(channel: &str, id: u64, oracle: &mut bool) -> Value {
     if channel.starts_with("order_book/") {
@@ -128,15 +152,15 @@ fn subscription_frame(channel: &str, id: u64, oracle: &mut bool) -> Value {
         frame["channel"] = json!(format!("order_book:{id}"));
         frame
     } else if channel.starts_with("trade/") {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../test_data/trades.json")).unwrap();
-        let mut trade = fixture["trades"][0].clone();
-        trade["market_id"] = json!(id);
-        trade["trade_id"] = json!(id);
-        trade["trade_id_str"] = json!(id.to_string());
+        // A prefetched market may have no prints until after the handoff.
+        let trades = if id == OLD {
+            vec![synthetic_trade(id)]
+        } else {
+            vec![]
+        };
         json!({
             "type": "subscribed/trade", "channel": format!("trade:{id}"),
-            "nonce": 1, "trades": [trade],
+            "nonce": 1, "trades": trades,
         })
     } else if channel.starts_with("bo_market_stats/") {
         json!({
@@ -304,14 +328,18 @@ async fn expired_market_seals_without_settlement_successor_records_and_stale_res
             instrument.info().unwrap()["start_price"],
             "2392.6418531263384125"
         );
-        assert!(
-            !catalog
-                .trades()
-                .identifiers(vec![expected.clone()])
-                .execute()
-                .unwrap()
-                .is_empty()
+        let trades = catalog
+            .trades()
+            .identifiers(vec![expected.clone()])
+            .execute()
+            .unwrap();
+        assert_eq!(trades.len(), 1, "record the first print exactly once");
+        assert_eq!(trades[0].instrument_id, instrument.id());
+        assert_eq!(
+            trades[0].ts_init.as_u64() >= venue.boundary * 1_000_000_000,
+            id == NEW
         );
+        catalog_capture_core::validate_order_book_replay(&root, instrument.id(), true).unwrap();
         assert!(
             !catalog
                 .order_book_deltas()

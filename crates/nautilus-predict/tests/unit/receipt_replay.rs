@@ -227,10 +227,10 @@ async fn replay(chain_first: bool, partial: bool) {
             .price(Price::from(px))
             .build();
         order
-            .apply(factory.generate_order_submitted(&order, 1.into()))
+            .apply(factory.generate_order_submitted(&order, 1.into(), None))
             .unwrap();
         order
-            .apply(factory.generate_order_accepted(&order, id, 2.into(), 2.into()))
+            .apply(factory.generate_order_accepted(&order, id, 2.into(), 2.into(), None))
             .unwrap();
         cache
             .borrow_mut()
@@ -349,6 +349,7 @@ async fn replay(chain_first: bool, partial: bool) {
                 clock.get_time_ns(),
                 Some(inst.id),
                 Some(id),
+                None,
                 None,
                 None,
                 None,

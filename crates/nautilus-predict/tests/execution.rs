@@ -180,7 +180,7 @@ fn order_with_terms(index: u8, side: OrderSide, post_only: bool) -> OrderAny {
         .build();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     order
-        .apply(factory.generate_order_submitted(&order, UnixNanos::from(10u64)))
+        .apply(factory.generate_order_submitted(&order, UnixNanos::from(10u64), None))
         .unwrap();
     order
         .apply(factory.generate_order_accepted(
@@ -188,6 +188,7 @@ fn order_with_terms(index: u8, side: OrderSide, post_only: bool) -> OrderAny {
             VenueOrderId::new(HASH),
             UnixNanos::from(100u64),
             UnixNanos::from(100u64),
+            None,
         ))
         .unwrap();
     order
@@ -311,6 +312,7 @@ async fn owned_position_reports_finalize_against_current_core_cache() {
         None,
         None,
         None,
+        None,
     );
     let task = client.generate_position_status_reports_task(&cmd).unwrap();
     // Collection is Send and runs without any instruments in the core-thread cache.
@@ -355,6 +357,7 @@ async fn verified_position_queries_do_not_depend_on_the_identity_endpoint() {
     let cmd = GeneratePositionStatusReports::new(
         UUID4::new(),
         UnixNanos::default(),
+        None,
         None,
         None,
         None,
@@ -412,6 +415,7 @@ async fn position_pagination_fails_on_cycles_bounds_and_duplicate_outcomes() {
             None,
             None,
             None,
+            None,
         );
         assert!(client.generate_position_status_reports(&cmd).await.is_err());
     }
@@ -442,6 +446,7 @@ async fn factory_reports_and_commands_use_nautilus_ports_without_trading_or_fake
                 account_id(),
                 UUID4::new(),
                 UnixNanos::default(),
+                None,
                 None,
                 None
             ))
@@ -774,6 +779,7 @@ fn order_report_cmd(order: &OrderAny) -> GenerateOrderStatusReport {
         order.venue_order_id(),
         None,
         None,
+        None,
     )
 }
 
@@ -984,6 +990,7 @@ async fn order_report_commands_validate_targets_and_recheck_cache_after_collecti
         order.venue_order_id(),
         UnixNanos::from(1000u64),
         UnixNanos::from(1000u64),
+        None,
     );
     cache.borrow_mut().update_order(&canceled).unwrap();
     assert!(
@@ -1254,6 +1261,7 @@ async fn reported_account_connects_through_real_portfolio_and_reuses_native_rese
             UnixNanos::default(),
             None,
             None,
+            None,
         ))
         .unwrap();
     let state = apply_account(&mut rx).await;
@@ -1511,6 +1519,7 @@ async fn unchanged_command_feedback_does_not_restart_an_inflight_account_collect
             UnixNanos::default(),
             None,
             None,
+            None,
         ))
         .unwrap();
     timeout(Duration::from_secs(2), async {
@@ -1522,7 +1531,7 @@ async fn unchanged_command_feedback_does_not_restart_an_inflight_account_collect
     .unwrap();
     // Collection is causally held at RPC while the engine applies real command feedback.
     let command_id = UUID4::new();
-    let mut pending = OrderPendingUpdate::new(
+    let pending = OrderPendingUpdate::new(
         order.trader_id(),
         order.strategy_id(),
         order.instrument_id(),
@@ -1534,16 +1543,16 @@ async fn unchanged_command_feedback_does_not_restart_an_inflight_account_collect
         false,
         order.venue_order_id(),
         None,
+        Some(command_id),
     );
-    pending.causation_id = Some(command_id);
     engine.process(&OrderEventAny::PendingUpdate(pending));
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
     let unrelated = factory.generate_order_modify_denied(
         &cache.borrow().order(&order.client_order_id()).unwrap(),
         "unrelated command denial",
+        UnixNanos::from(350),
+        UnixNanos::from(350),
         Some(UUID4::new()),
-        UnixNanos::from(350),
-        UnixNanos::from(350),
     );
     engine.process(&unrelated);
     assert_eq!(
@@ -1557,9 +1566,9 @@ async fn unchanged_command_feedback_does_not_restart_an_inflight_account_collect
     let rejection = factory.generate_order_modify_denied(
         &cache.borrow().order(&order.client_order_id()).unwrap(),
         "unsupported modification",
+        UnixNanos::from(400),
+        UnixNanos::from(400),
         Some(command_id),
-        UnixNanos::from(400),
-        UnixNanos::from(400),
     );
     engine.process(&rejection);
     assert_eq!(
@@ -1619,6 +1628,7 @@ async fn stale_account_collection_cannot_reinstate_a_released_order_reservation(
             UnixNanos::default(),
             None,
             None,
+            None,
         ))
         .unwrap();
     timeout(Duration::from_secs(1), async {
@@ -1671,6 +1681,7 @@ async fn account_refresh_errors_and_shutdown_preserve_the_last_reported_cash() {
             account_id(),
             UUID4::new(),
             UnixNanos::default(),
+            None,
             None,
             None,
         )
@@ -1967,6 +1978,7 @@ async fn targeted_query_reconciles_known_zero_fill_orders_and_releases_native_ca
         UnixNanos::from(OBSERVED),
         None,
         None,
+        None,
     );
     client.query_order(query).unwrap();
     let mut engine = self::cancellations::engine(&cache);
@@ -2235,6 +2247,7 @@ async fn account_snapshot_collects_open_and_cash_concurrently_and_publishes_nati
             UnixNanos::from(OBSERVED),
             None,
             None,
+            None,
         ))
         .unwrap();
     timeout(Duration::from_millis(500), rendezvous.wait())
@@ -2271,6 +2284,7 @@ async fn explicit_account_query_during_io_keeps_a_followup_fresh_read() {
                 account_id(),
                 UUID4::new(),
                 UnixNanos::from(OBSERVED),
+                None,
                 None,
                 None,
             )
@@ -2365,7 +2379,7 @@ async fn local_lifecycle_reuses_cash_without_rest_and_preserves_external_open_re
         .add_order(replacement.clone(), None, None, false)
         .unwrap();
     let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
-    engine.process(&factory.generate_order_submitted(&replacement, 400.into()));
+    engine.process(&factory.generate_order_submitted(&replacement, 400.into(), None));
     // Native risk owns the local in-flight amount; no duplicate reported-lock event.
     assert!(rx.try_recv().is_err());
     assert_eq!(
@@ -2382,6 +2396,7 @@ async fn local_lifecycle_reuses_cash_without_rest_and_preserves_external_open_re
         VenueOrderId::new(format!("0x{}", "bb".repeat(32))),
         500.into(),
         500.into(),
+        None,
     ));
     let accepted = apply_account(&mut rx).await;
     assert_eq!(accepted.balances[0].locked, Money::from("63 USDT"));

@@ -27,6 +27,7 @@ fn command(open: bool) -> GenerateOrderStatusReports {
         None,
         None,
         None,
+        None,
     )
 }
 #[tokio::test]
@@ -374,6 +375,7 @@ async fn run(case: &str) -> Value {
                         native.venue_order_id(),
                         UUID4::new(),
                         UnixNanos::from(OBSERVED),
+                        None,
                         None,
                         None,
                     );

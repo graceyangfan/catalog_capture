@@ -344,6 +344,7 @@ impl WorkerOrder {
             ts_event,
             ts_init,
             false,
+            None,
         ))
     }
     pub fn canceled(
@@ -365,6 +366,7 @@ impl WorkerOrder {
             id,
             Some(factory.account_id()),
             None,
+            None,
         ))
     }
     pub fn expired(
@@ -385,6 +387,7 @@ impl WorkerOrder {
             false,
             id,
             Some(factory.account_id()),
+            None,
         ))
     }
     pub fn rejected(
@@ -407,6 +410,7 @@ impl WorkerOrder {
             ts_init,
             false,
             due_post_only,
+            None,
         ))
     }
     pub fn cancel_denied(
@@ -417,7 +421,7 @@ impl WorkerOrder {
         ts_event: UnixNanos,
         ts_init: UnixNanos,
     ) -> OrderEventAny {
-        let mut event = nautilus_model::events::OrderCancelDenied::new(
+        let event = nautilus_model::events::OrderCancelDenied::new(
             factory.trader_id(),
             self.strategy_id(),
             self.instrument_id(),
@@ -428,8 +432,8 @@ impl WorkerOrder {
             ts_init,
             self.venue_order_id(),
             Some(factory.account_id()),
+            Some(causation_id),
         );
-        event.causation_id = Some(causation_id);
         OrderEventAny::CancelDenied(event)
     }
     pub fn cancel_rejected(
@@ -440,7 +444,7 @@ impl WorkerOrder {
         ts_event: UnixNanos,
         ts_init: UnixNanos,
     ) -> OrderEventAny {
-        let mut event = nautilus_model::events::OrderCancelRejected::new(
+        let event = nautilus_model::events::OrderCancelRejected::new(
             factory.trader_id(),
             self.strategy_id(),
             self.instrument_id(),
@@ -452,8 +456,8 @@ impl WorkerOrder {
             false,
             self.venue_order_id(),
             Some(factory.account_id()),
+            Some(causation_id),
         );
-        event.causation_id = Some(causation_id);
         OrderEventAny::CancelRejected(event)
     }
     pub fn queued_acceptance(&self) -> Option<UnixNanos> {

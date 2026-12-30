@@ -108,7 +108,7 @@ fn native_remaining_notional_uses_gross_fills_and_native_cash_math() {
             None,
         );
         order
-            .apply(factory.generate_order_submitted(&order, UnixNanos::from(1)))
+            .apply(factory.generate_order_submitted(&order, UnixNanos::from(1), None))
             .unwrap();
         order
             .apply(factory.generate_order_accepted(
@@ -116,6 +116,7 @@ fn native_remaining_notional_uses_gross_fills_and_native_cash_math() {
                 "resource-hash".into(),
                 UnixNanos::from(2),
                 UnixNanos::from(2),
+                None,
             ))
             .unwrap();
         let mut fill = factory.generate_order_filled(
@@ -130,6 +131,7 @@ fn native_remaining_notional_uses_gross_fills_and_native_cash_math() {
             LiquiditySide::Taker,
             UnixNanos::from(3),
             UnixNanos::from(3),
+            None,
         );
         if let nautilus_model::events::OrderEventAny::Filled(fill) = &mut fill {
             fill.quantity_commission = Some(Quantity::from_decimal(Decimal::new(34, 2)).unwrap());

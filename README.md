@@ -45,7 +45,7 @@ venues → catalog-capture-cli + TOML
 
 ## Quick start
 
-Requires Rust **1.100.1** and sibling `../nautilus_trader_quantity_commission`. Run from the **repo root**.
+Requires Rust **1.101.0** and sibling `../nautilus_trader_quantity_commission`. Run from the **repo root**.
 
 ```bash
 # Clone + checkout the Nautilus revision pinned by CI (recommended)
@@ -90,7 +90,7 @@ More: [examples/README.md](examples/README.md).
 
 All builds use the pinned [huacnlee/cargo](https://github.com/huacnlee/cargo)
 through `scripts/cargo.sh`. Run `make install-cargo` once; `make bootstrap-deps`
-also installs it. Rust 1.100.1 remains the compiler.
+also installs it. Rust 1.101.0 remains the compiler.
 
 | Command | When |
 |---------|------|

@@ -17,16 +17,6 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct BinaryEvent {
-    pub event_id: u64,
-    pub title: String,
-    pub tag: String,
-    pub start_at: u64,
-    pub end_at: u64,
-    pub metadata: BinaryMetadata,
-    pub order_books: Vec<BinaryMarket>,
-}
-#[derive(Debug, Clone, Deserialize)]
 pub struct BinaryMetadata {
     pub market_id: u64,
     pub underlying_market_id: u64,
@@ -54,19 +44,6 @@ impl OracleSource {
             && point.resolution == "1s"
     }
 }
-#[derive(Debug, Clone, Deserialize)]
-pub struct BinaryMarket {
-    pub symbol: String,
-    pub market_id: u64,
-    pub market_type: String,
-    pub status: String,
-    pub supported_size_decimals: u8,
-    pub supported_price_decimals: u8,
-    pub min_base_amount: Decimal,
-    pub min_quote_amount: Decimal,
-    pub start_timestamp: u64,
-    pub is_frozen: bool,
-}
 #[derive(Debug, Clone)]
 pub struct MarketContext {
     pub market_id: u64,
@@ -88,5 +65,5 @@ pub struct OraclePoint {
 pub struct BinaryStats {
     pub market_id: u64,
     pub open_interest: Option<Decimal>,
-    pub status: String,
+    pub status: nautilus_lighter::common::enums::LighterMarketStatus,
 }

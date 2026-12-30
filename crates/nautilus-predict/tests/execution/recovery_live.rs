@@ -229,7 +229,7 @@ async fn run_mode_inner(
         let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
         let now = get_atomic_clock_realtime().get_time_ns();
         order
-            .apply(factory.generate_order_submitted(&order, now))
+            .apply(factory.generate_order_submitted(&order, now, None))
             .unwrap();
         order
             .apply(factory.generate_order_accepted(
@@ -237,6 +237,7 @@ async fn run_mode_inner(
                 VenueOrderId::new(format!("{:#x}", signed.hash())),
                 now,
                 now,
+                None,
             ))
             .unwrap();
         cache

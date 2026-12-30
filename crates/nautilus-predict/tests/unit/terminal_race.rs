@@ -62,10 +62,10 @@ fn terminal_race_waits_for_index_then_preserves_the_verified_fill() {
         .build();
     let factory = OrderEventFactory::new(order.trader_id(), account, AccountType::Cash, None);
     order
-        .apply(factory.generate_order_submitted(&order, 1.into()))
+        .apply(factory.generate_order_submitted(&order, 1.into(), None))
         .unwrap();
     order
-        .apply(factory.generate_order_accepted(&order, id, 2.into(), 2.into()))
+        .apply(factory.generate_order_accepted(&order, id, 2.into(), 2.into(), None))
         .unwrap();
     msgbus::set_message_bus(Rc::new(RefCell::new(MessageBus::new(
         order.trader_id(),
@@ -129,6 +129,7 @@ fn terminal_race_waits_for_index_then_preserves_the_verified_fill() {
         LiquiditySide::Taker,
         3.into(),
         3.into(),
+        None,
     );
     let OrderEventAny::Filled(fill) = &mut first else {
         unreachable!()

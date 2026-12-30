@@ -106,6 +106,7 @@ async fn rest_report(
             None,
             None,
             None,
+            None,
         ))
         .await
         .unwrap();
@@ -272,7 +273,7 @@ async fn equal_timestamp_executions_keep_distinct_settlement_and_strategy_owners
                 .price(Price::from("0.620"))
                 .build();
             order
-                .apply(factory.generate_order_submitted(&order, 10.into()))
+                .apply(factory.generate_order_submitted(&order, 10.into(), None))
                 .unwrap();
             order
                 .apply(factory.generate_order_accepted(
@@ -280,6 +281,7 @@ async fn equal_timestamp_executions_keep_distinct_settlement_and_strategy_owners
                     VenueOrderId::new(&hash),
                     100.into(),
                     100.into(),
+                    None,
                 ))
                 .unwrap();
             cache

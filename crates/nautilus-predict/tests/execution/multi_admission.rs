@@ -278,6 +278,7 @@ async fn run(case: &str) -> Value {
             UnixNanos::from(OBSERVED),
             None,
             None,
+            None,
         ))
         .unwrap();
     timeout(Duration::from_secs(3), async {

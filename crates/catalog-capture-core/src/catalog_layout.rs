@@ -27,6 +27,11 @@
 
 use std::path::{Path, PathBuf};
 
+use nautilus_persistence::common::{
+    custom::custom_data_path_components,
+    paths::{extract_path_components, make_object_store_path, safe_directory_identifier},
+};
+
 /// Relative directory for a built-in market-data family under the catalog root.
 ///
 /// Example: `market_data_dir("quotes")` → `data/quotes`.
@@ -41,14 +46,10 @@ pub fn market_data_dir(type_name: &str) -> PathBuf {
 /// `data/custom/{type_name}[/{identifier}]`.
 #[must_use]
 pub fn custom_data_dir(type_name: &str, identifier: Option<&str>) -> PathBuf {
-    let mut path = PathBuf::from("data").join("custom").join(type_name);
-    if let Some(id) = identifier {
-        let safe = id.replace("//", "/");
-        for segment in safe.split('/').filter(|s| !s.is_empty() && *s != "..") {
-            path.push(segment);
-        }
-    }
-    path
+    let parts = custom_data_path_components(type_name, identifier);
+    PathBuf::from(safe_directory_identifier(&make_object_store_path(
+        "", parts,
+    )))
 }
 
 /// True if `path` (absolute or catalog-relative) is under `data/custom/{type_name}/…`.
@@ -69,9 +70,9 @@ pub fn path_is_under_market_family(catalog_root: &Path, path: &Path, family: &st
 }
 
 fn path_contains_dir_prefix(path: &Path, relative_prefix: &Path) -> bool {
-    let path_s = path.to_string_lossy().replace('\\', "/");
-    let prefix_s = relative_prefix.to_string_lossy().replace('\\', "/");
-    path_s.contains(&*prefix_s)
+    let path = extract_path_components(&path.to_string_lossy());
+    let prefix = extract_path_components(&relative_prefix.to_string_lossy());
+    !prefix.is_empty() && path.windows(prefix.len()).any(|parts| parts == prefix)
 }
 
 #[cfg(test)]
@@ -169,6 +170,33 @@ mod tests {
             path,
             PathBuf::from("data/custom/DeribitBookSummary/BTC:option")
         );
+    }
+
+    #[test]
+    fn custom_paths_match_native_catalog_and_require_whole_components() {
+        use nautilus_persistence::backend::parquet::catalog::ParquetDataCatalog;
+        let root = temp_catalog("native-paths");
+        let catalog = ParquetDataCatalog::new(&root, None, None, None, None);
+        for id in [None, Some(""), Some("9001"), Some("ABC/XYZ^1")] {
+            let native = catalog.make_path_custom_data("Example", id).unwrap();
+            assert!(Path::new(&native).ends_with(custom_data_dir("Example", id)));
+        }
+        assert!(path_is_under_custom_type(
+            &root,
+            Path::new(r"data\custom\Example\9001\rows.parquet"),
+            "Example"
+        ));
+        assert!(!path_is_under_custom_type(
+            &root,
+            Path::new("data/custom/ExampleOther/rows.parquet"),
+            "Example"
+        ));
+        assert!(!path_is_under_market_family(
+            &root,
+            Path::new("metadata/quotes/rows.parquet"),
+            "quotes"
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

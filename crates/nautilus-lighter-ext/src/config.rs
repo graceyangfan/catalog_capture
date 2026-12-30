@@ -12,6 +12,10 @@
 //  limitations under the License.
 // -------------------------------------------------------------------------------------------------
 
+use nautilus_lighter::common::{
+    enums::LighterEnvironment,
+    urls::{lighter_http_base_url, lighter_ws_url},
+};
 use nautilus_network::websocket::TransportBackend;
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +54,9 @@ impl LighterBinaryDataClientConfig {
             self.market_ids.len() <= max,
             "binary capture supports at most {max} initial market IDs"
         );
+        for id in &self.market_ids {
+            crate::common::market_index(*id)?;
+        }
         let unique = self
             .market_ids
             .iter()
@@ -62,13 +69,16 @@ impl LighterBinaryDataClientConfig {
     }
 
     pub fn http_url(&self) -> String {
-        self.base_url_http
-            .clone()
-            .unwrap_or_else(|| "https://mainnet.zklighter.elliot.ai/api/v1".into())
+        self.base_url_http.clone().unwrap_or_else(|| {
+            format!(
+                "{}/api/v1",
+                lighter_http_base_url(LighterEnvironment::Mainnet)
+            )
+        })
     }
     pub fn ws_url(&self) -> String {
         self.base_url_ws
             .clone()
-            .unwrap_or_else(|| "wss://mainnet.zklighter.elliot.ai/stream".into())
+            .unwrap_or_else(|| lighter_ws_url(LighterEnvironment::Mainnet).into())
     }
 }

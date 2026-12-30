@@ -516,6 +516,7 @@ async fn later_native_query_is_not_swallowed_by_earlier_trade_collection() {
             OBSERVED.into(),
             None,
             None,
+            None,
         )
     };
     client.query_order(query()).unwrap();
@@ -686,6 +687,7 @@ async fn rest_cancel_applies_fills_before_closure_and_expiry_survives_reconnect(
                 OBSERVED.into(),
                 None,
                 None,
+                None,
             ))
             .unwrap();
         let mut engine = submissions::engine(&cache);
@@ -837,12 +839,14 @@ async fn incremental_rest_history_preserves_applied_and_queued_wallet_fills_with
                 OBSERVED.into(),
                 None,
                 None,
+                None,
             )
         };
         let bulk_command = nautilus_common::messages::execution::GenerateOrderStatusReports::new(
             UUID4::new(),
             OBSERVED.into(),
             false,
+            None,
             None,
             None,
             None,

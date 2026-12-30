@@ -4,8 +4,11 @@
 
 ### Compatibility
 
-- Require Rust 1.100.0 and the quantity-commission fork pinned in
-  [installation](docs/getting_started/installation.md).
+- Require Rust 1.101.0 and the Nautilus 0.72.0 quantity-commission fork
+  described in [installation](docs/getting_started/installation.md).
+  Use Python 3.15 for native catalog probes.
+- Use Nautilus order builders and propagate the originating Predict command ID
+  through submission, preflight denial and asynchronous rejection.
 - Use official develop for Hyperliquid instrument-request completion, partial
   metadata refreshes and Binance book replay timestamp ordering.
 - Remove Binance Prophet (`nautilus-binance-prediction`, `venue-prophet`),
@@ -17,6 +20,9 @@
 
 ### Capture behavior
 
+- Validate [Lighter binary contracts](docs/how_to/lighter-binary-capture.md)
+  with the upstream parser. Preserve existing catalog IDs, record the native
+  ID in instrument metadata and use tradable price bounds for new definitions.
 - Preserve source observations through bounded recording queues, independent
   flush/sync deadlines and sealed Native Parquet segments.
 - Record continuity gaps and managed-book initialization prefixes for independent

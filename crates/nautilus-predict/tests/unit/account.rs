@@ -180,14 +180,20 @@ impl Fixture {
             .price(price.parse().unwrap())
             .build();
         order
-            .apply(self.factory.generate_order_submitted(&order, 1.into()))
+            .apply(
+                self.factory
+                    .generate_order_submitted(&order, 1.into(), None),
+            )
             .unwrap();
         if accepted {
             order
-                .apply(
-                    self.factory
-                        .generate_order_accepted(&order, hash(id), 2.into(), 2.into()),
-                )
+                .apply(self.factory.generate_order_accepted(
+                    &order,
+                    hash(id),
+                    2.into(),
+                    2.into(),
+                    None,
+                ))
                 .unwrap();
         }
         order
@@ -256,10 +262,13 @@ fn accepted_uses_native_submitted_view_not_signing_context_and_never_scans_other
             market_buy_collateral: None,
         },
     );
-    f.apply(
-        &f.factory
-            .generate_order_accepted(&submitted, hash("TARGET"), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_accepted(
+        &submitted,
+        hash("TARGET"),
+        3.into(),
+        3.into(),
+        None,
+    ));
     let event = f.account();
     assert_eq!(event.balances[0].locked, Money::from("1 USDT"));
     FULL_ORDER_READS
@@ -279,10 +288,13 @@ fn confirmed_cancel_releases_from_uncapped_native_request_not_clamped_balance() 
     f.client
         .account_sync
         .confirm_terminal(hash("TARGET"), Some(target.client_order_id()));
-    f.apply(
-        &f.factory
-            .generate_order_canceled(&target, Some(hash("TARGET")), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_canceled(
+        &target,
+        Some(hash("TARGET")),
+        3.into(),
+        3.into(),
+        None,
+    ));
     let event = f.account();
     assert_eq!(event.balances[0].locked, Money::from("80 USDT"));
     assert_eq!(event.balances[0].free, Money::from("20 USDT"));
@@ -303,10 +315,13 @@ fn unproven_native_cancel_does_not_release_venue_open_capacity() {
     let mut f = Fixture::new(100, 70);
     let target = f.order("TARGET", "0.700", true);
     f.watch(std::slice::from_ref(&target));
-    f.apply(
-        &f.factory
-            .generate_order_canceled(&target, Some(hash("TARGET")), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_canceled(
+        &target,
+        Some(hash("TARGET")),
+        3.into(),
+        3.into(),
+        None,
+    ));
     assert!(f.rx.try_recv().is_err());
     assert!(
         f.client
@@ -334,10 +349,13 @@ fn missed_projection_revision_falls_back_to_current_native_portfolio() {
     f.client
         .account_sync
         .confirm_terminal(hash("TARGET"), Some(target.client_order_id()));
-    f.apply(
-        &f.factory
-            .generate_order_canceled(&target, Some(hash("TARGET")), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_canceled(
+        &target,
+        Some(hash("TARGET")),
+        3.into(),
+        3.into(),
+        None,
+    ));
     assert_eq!(f.account().balances[0].locked, Money::from("80 USDT"));
     FULL_ORDER_READS
         .with(|n| assert_eq!(n.get(), 1, "full fallback reads the remaining active owner"));
@@ -353,10 +371,13 @@ fn pending_native_account_event_prevents_overtaking_even_on_order_local_path() {
     f.client
         .account_sync
         .confirm_terminal(hash("TARGET"), Some(target.client_order_id()));
-    f.apply(
-        &f.factory
-            .generate_order_canceled(&target, Some(hash("TARGET")), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_canceled(
+        &target,
+        Some(hash("TARGET")),
+        3.into(),
+        3.into(),
+        None,
+    ));
     assert!(f.rx.try_recv().is_err());
     assert_eq!(
         FULL_ORDER_READS.with(|n| n.get()),
@@ -420,7 +441,7 @@ fn market_buy_uses_signed_budget_for_acceptance_and_cancel_after_registry_retire
         .quantity(Quantity::from(100))
         .build();
     order
-        .apply(f.factory.generate_order_submitted(&order, 1.into()))
+        .apply(f.factory.generate_order_submitted(&order, 1.into(), None))
         .unwrap();
     f.watch(std::slice::from_ref(&order));
     f.client.pending_submissions.lock().unwrap().entries.insert(
@@ -433,7 +454,7 @@ fn market_buy_uses_signed_budget_for_acceptance_and_cancel_after_registry_retire
     );
     f.apply(
         &f.factory
-            .generate_order_accepted(&order, hash("TARGET"), 2.into(), 2.into()),
+            .generate_order_accepted(&order, hash("TARGET"), 2.into(), 2.into(), None),
     );
     let accepted = f.account();
     assert_eq!(accepted.balances[0].locked, Money::from("2 USDT"));
@@ -451,10 +472,13 @@ fn market_buy_uses_signed_budget_for_acceptance_and_cancel_after_registry_retire
     f.client
         .account_sync
         .confirm_terminal(hash("TARGET"), Some(order.client_order_id()));
-    f.apply(
-        &f.factory
-            .generate_order_canceled(&order, Some(hash("TARGET")), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_canceled(
+        &order,
+        Some(hash("TARGET")),
+        3.into(),
+        3.into(),
+        None,
+    ));
     let canceled = f.account();
     assert_eq!(canceled.balances[0].locked, Money::from("0 USDT"));
     assert!(
@@ -477,10 +501,13 @@ fn order_local_release_preserves_confirmed_fill_block_freshness() {
     f.client
         .account_sync
         .confirm_terminal(hash("TARGET"), Some(target.client_order_id()));
-    f.apply(
-        &f.factory
-            .generate_order_canceled(&target, Some(hash("TARGET")), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_canceled(
+        &target,
+        Some(hash("TARGET")),
+        3.into(),
+        3.into(),
+        None,
+    ));
     assert!(f.rx.try_recv().is_err());
     assert_eq!(
         f.cache
@@ -635,6 +662,7 @@ fn account_query_during_active_collection_retains_request_without_spawning() {
             1.into(),
             None,
             None,
+            None,
         ))
         .unwrap();
     assert!(f.client.account_query_active.load(Ordering::Acquire));
@@ -664,6 +692,7 @@ fn benchmark_pending_account_projection() {
                         VenueOrderId::new(format!("0x{:064x}", i + 1000)),
                         2.into(),
                         2.into(),
+                        None,
                     ))
                     .unwrap();
                 order
@@ -727,10 +756,13 @@ fn applied_account_event_flushes_deferred_cancel_projection_without_a_remote_que
     f.client
         .account_sync
         .confirm_terminal(hash("TARGET"), Some(target.client_order_id()));
-    f.apply(
-        &f.factory
-            .generate_order_canceled(&target, Some(hash("TARGET")), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_canceled(
+        &target,
+        Some(hash("TARGET")),
+        3.into(),
+        3.into(),
+        None,
+    ));
     assert!(
         f.rx.try_recv().is_err(),
         "cancel cannot overtake the pending snapshot"
@@ -844,10 +876,13 @@ fn unresolved_commands_do_not_prevent_account_refresh() {
         if cancel {
             f.client.pending_cancels.lock().unwrap().clear();
         } else {
-            f.apply(
-                &f.factory
-                    .generate_order_accepted(&order, hash("TARGET"), 2.into(), 2.into()),
-            );
+            f.apply(&f.factory.generate_order_accepted(
+                &order,
+                hash("TARGET"),
+                2.into(),
+                2.into(),
+                None,
+            ));
         }
         let events = clock
             .borrow_mut()
@@ -905,10 +940,13 @@ fn reset_preserves_unresolved_cancel_ownership_until_reconciled() {
             .unwrap()
             .contains_key(&order.client_order_id())
     );
-    f.apply(
-        &f.factory
-            .generate_order_canceled(&order, order.venue_order_id(), 3.into(), 3.into()),
-    );
+    f.apply(&f.factory.generate_order_canceled(
+        &order,
+        order.venue_order_id(),
+        3.into(),
+        3.into(),
+        None,
+    ));
     assert!(f.client.pending_cancels.lock().unwrap().is_empty());
     f.client.reset().unwrap();
     assert!(f.client.account_orders.lock().unwrap().is_empty());

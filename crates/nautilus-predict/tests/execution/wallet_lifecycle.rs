@@ -220,14 +220,14 @@ pub(super) fn control(engine: &mut ExecutionEngine, reference: &Value) -> (Venue
         .quantity(Quantity::from(1))
         .price(Price::from("0.000"))
         .build();
-    own.apply(factory.generate_order_submitted(&own, 10.into()))
+    own.apply(factory.generate_order_submitted(&own, 10.into(), None))
         .unwrap();
     engine
         .cache()
         .borrow_mut()
         .add_order(own.clone(), None, Some(ClientId::new("PREDICT")), false)
         .unwrap();
-    engine.process(&factory.generate_order_accepted(&own, hash, 100.into(), 100.into()));
+    engine.process(&factory.generate_order_accepted(&own, hash, 100.into(), 100.into(), None));
     let mut wire = reference.clone();
     wire["type"] = json!("orderCancelled");
     wire["orderId"] = json!("987654321");

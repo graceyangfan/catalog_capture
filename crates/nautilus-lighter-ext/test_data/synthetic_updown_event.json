@@ -1,0 +1,63 @@
+{
+  "event_id": 71,
+  "title": "Sample Up or Down",
+  "description": "Synthetic event",
+  "creator_account_index": 123,
+  "created_at": 1000,
+  "tag": "sample-updown-15m",
+  "event_kind": "recurrent",
+  "recurrence_period_seconds": 900,
+  "start_at": 60000,
+  "end_at": 960000,
+  "lifetime_quote_token_volume": 0,
+  "metadata": {
+    "market_id": 9001,
+    "underlying_market_id": 88,
+    "type": "updown",
+    "symbol": "sample",
+    "duration": "15m",
+    "provider": "test",
+    "feed_id": "unit"
+  },
+  "order_books": [
+    {
+      "symbol": "Sample-Window",
+      "market_id": 9001,
+      "market_type": "binary_options",
+      "base_asset_id": 3,
+      "quote_asset_id": 3,
+      "status": "active",
+      "maker_fee": "0",
+      "taker_fee": "0",
+      "liquidation_fee": "0",
+      "min_base_amount": "2.5",
+      "min_quote_amount": "0.01",
+      "order_quote_limit": "70",
+      "supported_price_decimals": 3,
+      "supported_size_decimals": 1,
+      "supported_quote_decimals": 6,
+      "size_decimals": 1,
+      "price_decimals": 3,
+      "start_timestamp": 10000,
+      "end_timestamp": 960000,
+      "is_frozen": false,
+      "settlement_type": 0,
+      "settlement_cap": 1000,
+      "default_price": 500,
+      "stats": {
+        "market_id": 9001,
+        "symbol": "Sample-Window",
+        "last_trade_price": "0.5",
+        "daily_base_token_volume": 0,
+        "daily_quote_token_volume": 0,
+        "daily_price_low": 0,
+        "daily_price_high": 0,
+        "daily_price_change": 0,
+        "lifetime_quote_token_volume": 0,
+        "open_interest": "0",
+        "status": "active",
+        "outcome": 0
+      }
+    }
+  ]
+}

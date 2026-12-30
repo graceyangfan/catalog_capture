@@ -24,8 +24,7 @@ use nautilus_common::{
 };
 use nautilus_core::{DurationNanos, Params};
 use nautilus_model::{
-    data::{IndexPriceUpdate, OrderBookDelta, TradeTick},
-    identifiers::{ClientId, InstrumentId, Venue},
+    identifiers::{ClientId, Venue},
     instruments::Instrument,
 };
 use serde_json::json;
@@ -101,9 +100,11 @@ impl CatalogCaptureActor {
             self.sync_plan_state();
             let remove = capture_plan_difference(&previous, &self.plan);
             self.unsubscribe_plan(&remove);
+            // The difference already excludes static owners. Seal each removed stream once,
+            // even when several series expire on the same timer tick.
+            let sealed = self.seal_lighter_partitions(&remove);
             for instrument in expired {
                 let id = instrument.id();
-                self.seal_lighter_partitions(&remove, id)?;
                 if !self.plan.planned_instrument_ids().contains(&id) {
                     self.forget_instrument_runtime_state(id);
                     self.lighter.retiring.insert(id, instrument.clone());
@@ -124,6 +125,7 @@ impl CatalogCaptureActor {
                 }
             }
             self.lighter.next_refresh_ns = 0;
+            sealed?;
         }
         if self.lighter.pending.is_none() && now >= self.lighter.next_refresh_ns {
             let params = Params::new(
@@ -263,42 +265,25 @@ impl CatalogCaptureActor {
         log::info!("Lighter capture lifecycle: {record}");
         Ok(())
     }
-    fn seal_lighter_partitions(&self, remove: &CapturePlan, id: InstrumentId) -> Result<()> {
-        if remove.trades.iter().any(|s| s.instrument_id == id)
-            && let Some(runtime) = &self.trade_runtime
-        {
-            runtime.enqueue_seal_partition(
-                &PartitionKey::catalog_data::<TradeTick>(id).stable_key(),
-            )?;
-        }
-        if remove.book_deltas.iter().any(|s| s.instrument_id == id)
-            && let Some(runtime) = &self.book_delta_runtime
-        {
-            runtime.enqueue_seal_partition(
-                &PartitionKey::catalog_data::<OrderBookDelta>(id).stable_key(),
-            )?;
-        }
-        if remove.index_prices.iter().any(|s| s.instrument_id == id)
-            && let Some(runtime) = &self.index_price_runtime
-        {
-            runtime.enqueue_seal_partition(
-                &PartitionKey::catalog_data::<IndexPriceUpdate>(id).stable_key(),
-            )?;
-        }
+    fn seal_lighter_partitions(&self, remove: &CapturePlan) -> Result<()> {
+        let mut result =
+            self.seal_removed_market_partitions(remove, |id| id.venue.as_str() == "LIGHTER");
         for spec in &remove.custom_data {
             if spec.data_type.type_name() == "LighterOpenInterest"
                 && let Some(runtime) = &self.custom_data_runtime
             {
-                runtime.enqueue_seal_partition(
-                    &PartitionKey::custom_data(
-                        spec.data_type.type_name(),
-                        spec.data_type.identifier().map(str::to_string),
-                        spec.data_type.topic(),
-                    )
-                    .stable_key(),
-                )?;
+                result = result.and(
+                    runtime.enqueue_seal_partition(
+                        &PartitionKey::custom_data(
+                            spec.data_type.type_name(),
+                            spec.data_type.identifier().map(str::to_string),
+                            spec.data_type.topic(),
+                        )
+                        .stable_key(),
+                    ),
+                );
             }
         }
-        Ok(())
+        result
     }
 }

@@ -43,6 +43,7 @@ use nautilus_core::{
     AtomicMap,
     time::{AtomicTime, get_atomic_clock_realtime},
 };
+use nautilus_lighter::common::consts::{DISCONNECT_TIMEOUT, LIGHTER_VENUE};
 use nautilus_live::{SocketControlFactory, task::TaskGroup};
 use nautilus_model::{
     data::Data,
@@ -60,11 +61,6 @@ use crate::{
     models::MarketContext,
     websocket::{BinarySession, Command, Kind, Topic},
 };
-fn lighter_venue() -> Venue {
-    Venue::new("LIGHTER")
-}
-
-const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct LighterBinaryDataClient {
@@ -97,7 +93,7 @@ impl LighterBinaryDataClient {
             clock: get_atomic_clock_realtime(),
             client_id,
             http_client: LighterBinaryHttpClient::new(&config)?,
-            socket_factory: SocketControlFactory::new(client_id, Some(lighter_venue())),
+            socket_factory: SocketControlFactory::new(client_id, Some(*LIGHTER_VENUE)),
             data_sender: get_data_event_sender(),
             contexts: Arc::new(AtomicMap::new()),
             command_tx: None,
@@ -158,7 +154,7 @@ impl DataClient for LighterBinaryDataClient {
     }
 
     fn venue(&self) -> Option<Venue> {
-        Some(lighter_venue())
+        Some(*LIGHTER_VENUE)
     }
 
     fn start(&mut self) -> anyhow::Result<()> {
@@ -264,7 +260,7 @@ impl DataClient for LighterBinaryDataClient {
     fn request_instruments(&self, request: RequestInstruments) -> anyhow::Result<()> {
         anyhow::ensure!(
             request.client_id.is_none_or(|id| id == self.client_id)
-                && request.venue.is_none_or(|v| v == lighter_venue()),
+                && request.venue.is_none_or(|v| v == *LIGHTER_VENUE),
             "instrument request targets another client/venue"
         );
         if request
@@ -283,7 +279,7 @@ impl DataClient for LighterBinaryDataClient {
                     InstrumentsResponse::new(
                         request.request_id,
                         self.client_id,
-                        lighter_venue(),
+                        *LIGHTER_VENUE,
                         data,
                         None,
                         None,
@@ -307,13 +303,7 @@ impl DataClient for LighterBinaryDataClient {
             .get("prefetch_secs")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(30);
-        for tag in &tags {
-            crate::common::validate_updown_tag(tag)?;
-        }
-        anyhow::ensure!(
-            !tags.is_empty() && tags.len() <= 2 && prefetch <= 300,
-            "invalid Lighter rolling instrument request"
-        );
+        crate::common::validate_universe(&tags, prefetch)?;
         anyhow::ensure!(
             !self.discovery_inflight.swap(true, Ordering::AcqRel),
             "Lighter discovery already in flight"
@@ -364,7 +354,7 @@ impl DataClient for LighterBinaryDataClient {
                 }
             };
             let response = InstrumentsResponse::new(
-                request.request_id, client_id, lighter_venue(), data, None, None,
+                request.request_id, client_id, *LIGHTER_VENUE, data, None, None,
                 clock.get_time_ns(), Some(response_params),
             );
             if let Err(error) = sender.send(DataEvent::Response(DataResponse::Instruments(response))) {

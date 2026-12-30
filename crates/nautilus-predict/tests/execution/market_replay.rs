@@ -58,16 +58,17 @@ fn market_order_with_sizing(outcome: u8, tif: TimeInForce, quote: bool) -> Order
             None,
             None,
             false,
+            None,
         );
         order
             .apply(nautilus_model::events::OrderEventAny::Updated(update))
             .unwrap();
     }
     order
-        .apply(factory.generate_order_submitted(&order, now))
+        .apply(factory.generate_order_submitted(&order, now, None))
         .unwrap();
     order
-        .apply(factory.generate_order_accepted(&order, VenueOrderId::new(HASH), now, now))
+        .apply(factory.generate_order_accepted(&order, VenueOrderId::new(HASH), now, now, None))
         .unwrap();
     order
 }
@@ -505,7 +506,7 @@ async fn replay_exit(
     let now = get_atomic_clock_realtime().get_time_ns();
     sender
         .send(ExecutionEvent::Order(
-            factory.generate_order_submitted(&sell, now),
+            factory.generate_order_submitted(&sell, now, None),
         ))
         .unwrap();
     sender
@@ -514,6 +515,7 @@ async fn replay_exit(
             VenueOrderId::new(hash),
             now,
             now,
+            None,
         )))
         .unwrap();
     timeout(Duration::from_secs(3), async {

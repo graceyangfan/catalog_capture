@@ -222,10 +222,11 @@ async fn run_pause_case_with_evidence(
             .build();
         let hash = VenueOrderId::new(format!("0x{:064x}", i + 1));
         order
-            .apply(
-                factory
-                    .generate_order_submitted(&order, (close - fills_per_order as u64 - 2).into()),
-            )
+            .apply(factory.generate_order_submitted(
+                &order,
+                (close - fills_per_order as u64 - 2).into(),
+                None,
+            ))
             .unwrap();
         order
             .apply(factory.generate_order_accepted(
@@ -233,6 +234,7 @@ async fn run_pause_case_with_evidence(
                 hash,
                 (close - fills_per_order as u64 - 1).into(),
                 (close - fills_per_order as u64 - 1).into(),
+                None,
             ))
             .unwrap();
         let position_id = format!("MAINT-POSITION-{i}").as_str().into();
@@ -262,6 +264,7 @@ async fn run_pause_case_with_evidence(
                 },
                 timestamp,
                 timestamp,
+                None,
             );
             let OrderEventAny::Filled(fill) = &event else {
                 unreachable!()
@@ -305,6 +308,7 @@ async fn run_pause_case_with_evidence(
                 LiquiditySide::Maker,
                 (close + 1).into(),
                 (close + 1).into(),
+                None,
             ) else {
                 unreachable!()
             };
@@ -318,7 +322,13 @@ async fn run_pause_case_with_evidence(
                 .unwrap();
         }
         order
-            .apply(factory.generate_order_canceled(&order, Some(hash), close.into(), close.into()))
+            .apply(factory.generate_order_canceled(
+                &order,
+                Some(hash),
+                close.into(),
+                close.into(),
+                None,
+            ))
             .unwrap();
         let position_id = order.position_id();
         cache
@@ -370,6 +380,7 @@ async fn run_pause_case_with_evidence(
                 UUID4::new(),
                 get_atomic_clock_realtime().get_time_ns(),
                 Some(instrument_id(1)),
+                None,
                 None,
                 None,
                 None,
@@ -459,6 +470,7 @@ async fn run_pause_case_with_evidence(
                     account_id(),
                     nautilus_core::UUID4::new(),
                     get_atomic_clock_realtime().get_time_ns(),
+                    None,
                     None,
                     None,
                 ))

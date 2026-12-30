@@ -13,7 +13,7 @@
 // -------------------------------------------------------------------------------------------------
 
 //! Opt-in public mainnet smoke and readback of operator-produced rolling catalogs.
-use std::{path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use catalog_capture_core::{
     BookDeltasCaptureSpec, CaptureConfig, CapturePlan, CustomDataCaptureSpec,
@@ -24,9 +24,10 @@ use nautilus_common::enums::Environment;
 use nautilus_core::{UUID4, time::get_atomic_clock_realtime};
 use nautilus_lighter_ext::{
     LighterBinaryDataClientConfig, LighterBinaryDataClientFactory, LighterOpenInterest,
-    common::{instrument_id, open_interest_data_type},
+    common::{instrument_id, market_id, open_interest_data_type},
     http::LighterBinaryHttpClient,
     register_lighter_ext_custom_data,
+    upstream::common::symbol::format_binary_option_instrument_id,
 };
 use nautilus_live::node::LiveNode;
 use nautilus_model::{
@@ -194,7 +195,7 @@ fn rolling_catalog_readback() {
     let custom = catalog
         .query_custom_data_dynamic("LighterOpenInterest", None, None, None, None, None, true)
         .unwrap();
-    let mut latest = std::collections::BTreeMap::new();
+    let mut latest = BTreeMap::new();
     for instrument in instruments {
         let id = instrument.id();
         if latest
@@ -215,13 +216,74 @@ fn rolling_catalog_readback() {
         "both BTC and ETH for every generation"
     );
     let active = std::env::var_os("LIGHTER_TEST_ACTIVE").is_some();
+    let audit: Vec<Value> = std::fs::read_to_string(root.join("lighter_universe_events.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let mut series = BTreeMap::new();
+    for (id, instrument) in &latest {
+        let info = instrument.info().unwrap();
+        let tag = info["event_tag"].as_str().unwrap();
+        let start_ms = info["observation_start_ms"].as_u64().unwrap();
+        let end_ns = instrument.expiration_ns().unwrap().as_u64();
+        assert_eq!(end_ns, (start_ms + 900_000) * 1_000_000);
+        let native = format_binary_option_instrument_id(
+            instrument.raw_symbol().as_str(),
+            i64::try_from(market_id(*id).unwrap()).unwrap(),
+        );
+        assert_eq!(info["upstream_instrument_id"], native.to_string());
+        series.entry(tag.to_owned()).or_insert_with(Vec::new).push((
+            start_ms * 1_000_000,
+            end_ns,
+            id.to_string(),
+        ));
+    }
+    // A total count alone can hide a skipped generation or a missing series.
+    for tag in ["btc-updown-15m", "eth-updown-15m"] {
+        let windows = series.get_mut(tag).expect("missing series");
+        windows.sort();
+        assert_eq!(windows.len(), generations);
+        for (index, (start, end, id)) in windows.iter().enumerate() {
+            let times = |kind: &str| {
+                audit
+                    .iter()
+                    .filter(|row| row["instrument_id"] == *id && row["kind"] == kind)
+                    .map(|row| row["ts_ns"].as_u64().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let prepared = times("prepared");
+            assert_eq!(prepared.len(), 1);
+            if index > 0 {
+                assert_eq!(windows[index - 1].1, *start, "non-contiguous windows");
+                assert!(prepared[0] < *start, "successor was not prefetched");
+                assert!(times("definition_updated").iter().any(|ts| ts >= start));
+            }
+            let expired = times("expired");
+            let purged = times("cache_purged");
+            if index + 1 < generations {
+                assert_eq!((expired.len(), purged.len()), (1, 1));
+                assert!(*end <= expired[0] && expired[0] <= purged[0]);
+            } else {
+                assert!(expired.is_empty() && purged.is_empty());
+            }
+        }
+    }
     let mut result = Vec::new();
+    let mut missing_trades = Vec::new();
+    let mut retired_keys = std::collections::BTreeSet::new();
+    let now = get_atomic_clock_realtime().get_time_ns();
     for (id, instrument) in latest {
-        if active && instrument.expiration_ns().unwrap() > get_atomic_clock_realtime().get_time_ns()
-        {
+        let end = instrument.expiration_ns().unwrap();
+        if active && end > now {
             continue;
         }
-        let start_price = instrument.info().unwrap()["start_price"]
+        retired_keys.insert(id.to_string());
+        retired_keys.insert(market_id(id).unwrap().to_string());
+        let info = instrument.info().unwrap();
+        let start_secs = info["start_price_timestamp"].as_u64().unwrap();
+        assert_eq!(info["observation_start_ms"], start_secs * 1000);
+        let start_price = info["start_price"]
             .as_str()
             .expect("authoritative start price");
         assert_eq!(start_price.split('.').nth(1).unwrap().len(), 16);
@@ -240,10 +302,15 @@ fn rolling_catalog_readback() {
                     .downcast_ref::<LighterOpenInterest>()
                     .unwrap();
                 assert_eq!(row.data_type, open_interest_data_type(oi.market_id));
+                assert_eq!(oi.instrument_id, instrument_id(oi.market_id).unwrap());
                 (oi.instrument_id == id).then_some(oi)
             })
             .collect();
-        assert!(!market_trades.is_empty(), "{id} trades");
+        // A quiet observation window must not hide replay or sealing failures
+        // in other markets. Report missing trades after checking every market.
+        if market_trades.is_empty() {
+            missing_trades.push(id);
+        }
         assert_eq!(
             market_trades
                 .iter()
@@ -257,6 +324,31 @@ fn rolling_catalog_readback() {
         assert!(!oi.is_empty(), "{id} OI");
         assert!(oracle.len() > 1, "{id} oracle");
         assert!(oracle.iter().all(|p| p.value.precision == 16));
+        // Snapshot history may predate the window. Use receive time to test the
+        // handoff, and event time below to check that the oracle actually advances.
+        let latest_receipts = [
+            ("trades", market_trades.iter().map(|t| t.ts_init).max()),
+            ("book", market_deltas.iter().map(|d| d.ts_init).max()),
+            ("OI", oi.iter().map(|o| o.ts_init).max()),
+            ("oracle", oracle.iter().map(|p| p.ts_init).max()),
+        ];
+        for (family, received) in latest_receipts {
+            if family == "trades" && received.is_none() {
+                continue;
+            }
+            let received = received.expect("missing market stream");
+            assert!(
+                received.as_u64() / 1_000_000_000 >= start_secs,
+                "{family} has only prefetch records"
+            );
+            assert!(received < end, "{family} still recorded after expiry");
+        }
+        assert!(
+            oracle
+                .iter()
+                .any(|p| p.ts_event.as_u64() / 1_000_000_000 > start_secs),
+            "oracle stopped at the boundary"
+        );
         let replay = catalog_capture_core::validate_order_book_replay(&root, id, true).unwrap();
         result.push(json!({
             "instrument_id": id.to_string(),
@@ -269,11 +361,6 @@ fn rolling_catalog_readback() {
             "book_replay": replay
         }));
     }
-    let audit: Vec<Value> = std::fs::read_to_string(root.join("lighter_universe_events.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
     let purged: Vec<_> = audit
         .iter()
         .filter(|row| row["kind"] == "cache_purged")
@@ -293,20 +380,23 @@ fn rolling_catalog_readback() {
             })
             .collect()
     }
-    if !active {
+    let unfinished: Vec<_> = all_files(&root)
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|ext| ext == "part"))
+        .collect();
+    if active {
+        assert_eq!(result.len(), 2 * (generations - 1));
+        assert!(!unfinished.is_empty(), "successor must still be recording");
         assert!(
-            all_files(&root)
+            unfinished.iter().all(|path| !path
+                .strip_prefix(&root)
+                .unwrap()
                 .iter()
-                .all(|p| !p.to_string_lossy().ends_with(".part")),
-            "clean shutdown seals every stream"
+                .any(|segment| retired_keys.contains(segment.to_string_lossy().as_ref()))),
+            "retired market still has an open partition"
         );
     } else {
-        assert_eq!(result.len(), 2 * (generations - 1));
-        assert!(
-            all_files(&root)
-                .iter()
-                .any(|p| p.to_string_lossy().ends_with(".part"))
-        );
+        assert!(unfinished.is_empty(), "clean shutdown seals every stream");
     }
     let evidence = json!({
         "generations_per_series": generations,
@@ -315,4 +405,8 @@ fn rolling_catalog_readback() {
         "lifecycle": audit,
     });
     println!("{}", serde_json::to_string_pretty(&evidence).unwrap());
+    assert!(
+        missing_trades.is_empty(),
+        "no recorded trades for {missing_trades:?}, compare venue activity for the recording interval"
+    );
 }

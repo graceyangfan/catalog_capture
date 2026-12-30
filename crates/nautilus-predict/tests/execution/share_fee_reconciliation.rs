@@ -39,7 +39,7 @@ async fn native_manager_reconciles_full_and_cancelled_partial_share_fee_position
             .build();
         let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
         original
-            .apply(factory.generate_order_submitted(&original, UnixNanos::from(10u64)))
+            .apply(factory.generate_order_submitted(&original, UnixNanos::from(10u64), None))
             .unwrap();
         original
             .apply(factory.generate_order_accepted(
@@ -47,6 +47,7 @@ async fn native_manager_reconciles_full_and_cancelled_partial_share_fee_position
                 VenueOrderId::new(HASH),
                 UnixNanos::from(100u64),
                 UnixNanos::from(100u64),
+                None,
             ))
             .unwrap();
         cache
@@ -119,6 +120,7 @@ async fn native_manager_reconciles_full_and_cancelled_partial_share_fee_position
                 Some(VenueOrderId::new(HASH)),
                 UnixNanos::from(OBSERVED),
                 UnixNanos::from(OBSERVED),
+                None,
             ));
             assert_eq!(
                 cache
@@ -283,6 +285,7 @@ async fn historical_share_fee_holding_normalizes_down_without_overstating_net_sh
         let command = GeneratePositionStatusReports::new(
             UUID4::new(),
             UnixNanos::default(),
+            None,
             None,
             None,
             None,

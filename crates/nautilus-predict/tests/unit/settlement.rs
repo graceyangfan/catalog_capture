@@ -37,7 +37,7 @@ fn fixture() -> (WorkerOrder, PredictWalletEvent) {
         None,
     );
     native
-        .apply(factory.generate_order_submitted(&native, 1.into()))
+        .apply(factory.generate_order_submitted(&native, 1.into(), None))
         .unwrap();
     native
         .apply(factory.generate_order_accepted(
@@ -45,6 +45,7 @@ fn fixture() -> (WorkerOrder, PredictWalletEvent) {
             VenueOrderId::new(format!("0x{}", "11".repeat(32))),
             2.into(),
             2.into(),
+            None,
         ))
         .unwrap();
     let event=serde_json::from_value(json!({"type":"orderTransactionSubmitted","kind":"PURCHASE","settlementId":"notice-1","orderHash":format!("0x{}","11".repeat(32)),"orderId":"12345","walletAddress":"0x0000000000000000000000000000000000000022","timestamp":1,"details":{"marketId":42,"outcomeIndex":1,"marketQuestion":"test","outcome":"YES","quoteType":"BID","quantity":"100","quantityFilled":"0","price":"0.040","value":"4","valueFilled":"0","strategyType":"LIMIT","categorySlug":"test"},"fill":{"executedPriceWei":"40000000000000000","executedSizeWei":"1000000000000000000","executedValueWei":"40000000000000000"}})).unwrap();
@@ -376,7 +377,7 @@ fn retiring_one_owner_preserves_other_pending_notifications_and_conflicts() {
     let factory =
         OrderEventFactory::new(other_native.trader_id(), account, AccountType::Cash, None);
     other_native
-        .apply(factory.generate_order_submitted(&other_native, 1.into()))
+        .apply(factory.generate_order_submitted(&other_native, 1.into(), None))
         .unwrap();
     other_native
         .apply(factory.generate_order_accepted(
@@ -384,6 +385,7 @@ fn retiring_one_owner_preserves_other_pending_notifications_and_conflicts() {
             VenueOrderId::new(format!("{:#x}", other.order.order_hash)),
             2.into(),
             2.into(),
+            None,
         ))
         .unwrap();
     let other_order = WorkerOrder::capture(&other_native);

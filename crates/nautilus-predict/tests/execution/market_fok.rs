@@ -15,18 +15,14 @@ fn market(side: OrderSide, outcome: u8, tif: TimeInForce) -> OrderAny {
         false,
         false,
     );
-    factory.market(
-        instrument_id(outcome),
-        side,
-        Quantity::from(100),
-        Some(tif),
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some(ClientOrderId::new("MARKET-FOK-001")),
-    )
+    factory
+        .market()
+        .instrument_id(instrument_id(outcome))
+        .order_side(side)
+        .quantity(Quantity::from(100))
+        .time_in_force(tif)
+        .client_order_id(ClientOrderId::new("MARKET-FOK-001"))
+        .call()
 }
 
 fn query(order: &OrderAny) -> QueryOrder {
@@ -39,6 +35,7 @@ fn query(order: &OrderAny) -> QueryOrder {
         None,
         UUID4::new(),
         UnixNanos::from(OBSERVED),
+        None,
         None,
         None,
     )
@@ -139,10 +136,12 @@ async fn fok_missing_price_and_market_ioc_are_denied_before_transmission() {
             || submissions::submit(&own),
             |p| market_preparation::priced(&own, json!(p), 100),
         );
+        let command_id = command.command_id;
         client.submit_order(command).unwrap();
         assert!(matches!(
             next(&mut rx).await,
-            ExecutionEvent::Order(OrderEventAny::Denied(_))
+            ExecutionEvent::Order(OrderEventAny::Denied(event))
+                if event.causation_id == Some(command_id)
         ));
         assert!(server.state.creations.lock().unwrap().is_empty());
         client.disconnect().await.unwrap();
@@ -546,7 +545,7 @@ fn restored_native_market_preserves_rejection_without_masking_contradictory_rest
         let mut native = market(OrderSide::Buy, 1, tif);
         let factory = OrderEventFactory::new(trader_id(), account_id(), AccountType::Cash, None);
         native
-            .apply(factory.generate_order_submitted(&native, UnixNanos::from(1)))
+            .apply(factory.generate_order_submitted(&native, UnixNanos::from(1), None))
             .unwrap();
         native
             .apply(factory.generate_order_accepted(
@@ -554,6 +553,7 @@ fn restored_native_market_preserves_rejection_without_masking_contradictory_rest
                 VenueOrderId::new(HASH),
                 UnixNanos::from(1),
                 UnixNanos::from(1),
+                None,
             ))
             .unwrap();
         native
@@ -563,6 +563,7 @@ fn restored_native_market_preserves_rejection_without_masking_contradictory_rest
                 UnixNanos::from(2),
                 UnixNanos::from(2),
                 false,
+                None,
             ))
             .unwrap();
         // Native persistence owns TIF; REST signed economic terms do not encode FOK.
