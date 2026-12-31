@@ -5,7 +5,7 @@ NautilusTrader Lighter adapter. It directly depends on and re-exports
 `nautilus-lighter` as `upstream`; it does not copy the upstream adapter.
 
 The current integration records public mainnet Up/Down markets. It provides
-fixed-market recording and automatic discovery of BTC/ETH 15-minute markets.
+fixed-market recording and automatic discovery of 5-minute and 15-minute markets.
 It has no execution client, authenticated account requests, or candle output.
 
 ## Build and run
@@ -17,6 +17,40 @@ The recording extension requires the Nautilus 0.72.0 binary option APIs.
 ./scripts/cargo.sh build -p catalog-capture-cli --no-default-features --features venue-lighter-ext
 ./target/debug/catalog-capture-cli run --config examples/capture.lighter-updown-15m.toml
 ```
+
+### BTC and ETH 5m and 15m across venues
+
+The [BTC and ETH profile](../../examples/capture.btc-eth-updown-5m-15m.toml)
+records four rolling series per prediction venue. The configuration groups
+selectors by data source.
+
+| Source | Recorded data | Rotation |
+| --- | --- | --- |
+| Lighter | Up book, trades, OI and Chainlink BTC/USD or ETH/USD observations at 1s resolution | 120s prefetch |
+| Predict.fun | Both definitions, native YES depth and trades | Independent round discovery via `PredictCryptoUpDown` |
+| Binance Spot SBE | BTCUSDT and ETHUSDT definitions and trades | One continuous stream per symbol shared by both periods |
+
+Set up the [Predict.fun and Binance Spot SBE credentials](credentials.md#binance-spot-sbe-exception)
+before starting the recorder. Predict control snapshots are not persisted.
+
+```sh
+./scripts/cargo.sh build --locked -p catalog-capture-cli --no-default-features --features venue-lighter-ext,venue-predict,venue-binance
+./target/debug/catalog-capture-cli validate --config examples/capture.btc-eth-updown-5m-15m.toml
+./target/debug/catalog-capture-cli run --config examples/capture.btc-eth-updown-5m-15m.toml
+```
+
+Lighter supplies the reference prices under each binary instrument ID.
+At replay time use the first local receipt time for each feed and observation
+timestamp. Overlapping instrument subscriptions and connection snapshots
+can repeat observations. The profile omits Polymarket and settlement
+requests. Reconcile official results separately by venue and market ID.
+
+Check the adapter logs for sequence loss and reconnects. Exclude
+intervals between a sequence loss and the next valid book snapshot from
+execution simulations. Local writer counters only cover data admitted to the
+recorder. They cannot detect upstream gaps.
+
+### Selecting series
 
 The [automatic recording profile](../../examples/capture.lighter-updown-15m.toml)
 records BTC and ETH without instrument IDs. It runs until Ctrl+C or SIGTERM and
@@ -35,16 +69,27 @@ Each entry automatically records all five data families below. No
 `capture.index_prices` or OI `capture.custom_data` entries are needed.
 Remove either selector to record just BTC or ETH.
 
-Discovery defaults to `refresh_secs = 10` and `prefetch_secs = 30`. Set these
-fields inside a selector only when changing that cadence. The recorder derives
-market IDs and expiry from venue responses, subscribes successors, seals old
-partitions and releases expired runtime state. Currently only 15m series are
-supported; changing a tag to `btc-updown-5m` is not supported.
+Selectors accept `-updown-5m` and `-updown-15m` series. The recorder schedules
+the next discovery from the current expiry and `prefetch_secs` (default 30).
+The BTC and ETH profile subscribes successors 120 seconds ahead of each
+series boundary. The local expiry timer seals old partitions and releases
+runtime state even during a REST cooldown.
+
+The client queries one paginated calendar across the selected series, from
+15 minutes in the past to 45 minutes ahead. Future rows stay in memory until
+the prefetch window. A discovery refreshes the calendar after 15 minutes or
+when coverage is missing. `refresh_secs` (default 10) controls local retries
+for missing windows. Calendar refreshes start at least 10 seconds apart.
+Pages within one refresh share the upstream REST quota.
+HTTP 429 and 405 pause both REST endpoints for 65, 130, 260, then 520 seconds
+or longer if requested by a numeric `Retry-After` header. A successful calendar
+load resets the backoff. Existing subscriptions and cached windows remain
+usable during the pause. A cold start needs a successful calendar response.
 
 Use `kind = "lighter_binary"`, `id = "LIGHTER"`, `environment = "mainnet"`.
 The original `lighter` client and `lighter_binary` cannot share one node because
 they share venue routing. Other dynamic option/HIP-4 universes cannot currently
-be combined with the rolling selector. At most two distinct series and eight
+be combined with the rolling selector. At most four distinct series and eight
 current/prefetched markets are accepted; excess subscriptions fail explicitly.
 
 ## Recorded data
@@ -61,6 +106,12 @@ OI has no matching native Nautilus numeric data family. Its canonical `DataType`
 is `LighterOpenInterest`, with the decimal market ID as identifier and no
 metadata. Missing OI is not converted to zero.
 
+New definitions preserve the event book's maximum fees in
+`info.fees.maker_percent` and `info.fees.taker_percent` as decimal strings.
+For example, `"1.0000"` means 1%. The corresponding `is_maker_fee_enabled`
+and `is_taker_fee_enabled` flags can be null when the venue omits them.
+These are market settings. Apply account discounts separately in research.
+
 Oracle precision is independent of the binary contract's trading precision.
 Conversion uses Decimal rounding to nearest with ties to even, without `f64`.
 The instrument's `info.oracle` records symbol, duration, provider, feed, unit,
@@ -72,8 +123,11 @@ places. It is a decimal string. Fixed mode fails when this observation is missin
 or has the wrong timestamp or source. Rolling mode first publishes a provisional
 instrument without `start_price`, then writes a new definition when the exact
 boundary observation becomes available. Readers should choose the latest
-`ts_init` definition. Publication can take a discovery refresh after the source
-makes the boundary value available.
+`ts_init` definition. Rolling mode checks the subscribed oracle stream around
+one second after the boundary. Only a matching source and exact timestamp
+qualify. If the observation is still missing at least two seconds after the
+start, the recorder can make up to three REST repairs per market. A missing
+open leaves the definition provisional and allows book recording to continue.
 
 `activation_ns` is the venue trading start; `info.observation_start_ms` is the
 separate observation start. Up/Down outcomes share a single public Up-priced
@@ -156,7 +210,7 @@ overflow or invalid stream requires reconnect and a new book snapshot.
 
 Each market has independent trade, book, OI and oracle partitions. Preloading
 opens the successor's files before its observation window; there is no single
-combined file created exactly every 15 minutes. At `expiration_ns`, capture:
+combined file created at each window boundary. At `expiration_ns`, capture:
 
 1. Removes its subscriptions and stops accepting old-market data.
 2. Drains and seals the market's partitions without closing successor files.

@@ -23,7 +23,7 @@ environment = "mainnet"
 # Select series only; no capture.instruments/trades/book_deltas entries needed.
 # Each series records Instrument, TradeTick, full OrderBookDeltas, OI and 16dp oracle.
 # Defaults: refresh_secs = 10, prefetch_secs = 30; override within a selector if needed.
-# Remove a selector to record only the remaining series. Currently 15m only.
+# Remove a selector to record only the remaining series. For BTC and ETH across venues see capture.btc-eth-updown-5m-15m.toml.
 [[capture.lighter_updown]]
 tag = "btc-updown-15m"
 

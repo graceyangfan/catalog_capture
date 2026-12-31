@@ -51,6 +51,7 @@ struct Venue {
     boundary: u64,
     calls: Arc<AtomicUsize>,
     commands: mpsc::UnboundedSender<Value>,
+    repairs: Arc<AtomicUsize>,
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -76,13 +77,16 @@ fn event(id: u64, boundary: u64) -> Value {
     event
 }
 async fn events(State(venue): State<Venue>) -> String {
-    if venue.calls.fetch_add(1, Ordering::AcqRel) == 1 {
-        tokio::time::sleep(Duration::from_secs(4)).await;
-    }
-    // Old stays active with non-zero OI: expiry alone must retire it. The second response is stale.
+    venue.calls.fetch_add(1, Ordering::AcqRel);
+    // Old stays active with non-zero OI: expiry alone must retire it. The calendar also retains stale entries.
     json!({"code":200,"events":[event(OLD,venue.boundary),event(NEW,venue.boundary)],"next_cursor":0}).to_string()
 }
-async fn boundary(Query(query): Query<std::collections::HashMap<String, String>>) -> String {
+async fn boundary(
+    State(venue): State<Venue>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> String {
+    venue.repairs.fetch_add(1, Ordering::AcqRel);
+    assert_eq!(query["start_timestamp"], (venue.boundary - 10).to_string());
     let frame: Value =
         serde_json::from_str(include_str!("../test_data/subscribed_up_down_candle.json")).unwrap();
     let mut point = frame["candles"][0].clone();
@@ -191,7 +195,7 @@ fn files(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 #[tokio::test(flavor = "current_thread")]
-async fn expired_market_seals_without_settlement_successor_records_and_stale_response_cannot_resurrect()
+async fn expired_market_seals_without_settlement_successor_records_and_cached_expiry_cannot_resurrect()
  {
     register_lighter_ext_custom_data();
     let root = std::env::temp_dir().join(format!("lighter-roll-{}", UUID4::new()));
@@ -201,6 +205,7 @@ async fn expired_market_seals_without_settlement_successor_records_and_stale_res
         boundary: now() + 3,
         calls: Arc::new(AtomicUsize::new(0)),
         commands: tx,
+        repairs: Arc::default(),
     };
     let router = Router::new()
         .route("/events", get(events))
@@ -219,6 +224,7 @@ async fn expired_market_seals_without_settlement_successor_records_and_stale_res
     let mut actor = CatalogCaptureActorConfig::new(capture, CapturePlan::default());
     actor.lighter_updown = vec![LighterUpDownCaptureConfig {
         tag: "eth-updown-15m".into(),
+        include_polymarket: false,
         client_id: "LIGHTER".into(),
         refresh_secs: 1,
         prefetch_secs: 5,
@@ -249,7 +255,7 @@ async fn expired_market_seals_without_settlement_successor_records_and_stale_res
                 let audit = std::fs::read_to_string(root.join("lighter_universe_events.jsonl"))
                     .unwrap_or_default();
                 if audit.contains("\"kind\":\"cache_purged\"")
-                    && audit.contains("\"kind\":\"definition_updated\"")
+                    && audit.matches("\"kind\":\"definition_updated\"").count() >= 2
                 {
                     break;
                 }
@@ -291,6 +297,16 @@ async fn expired_market_seals_without_settlement_successor_records_and_stale_res
     run.unwrap();
     result.unwrap();
     server.abort();
+    assert_eq!(
+        venue.calls.load(Ordering::Acquire),
+        1,
+        "successor reused the calendar"
+    );
+    assert_eq!(
+        venue.repairs.load(Ordering::Acquire),
+        1,
+        "only the old, missing observation needed REST"
+    );
     let mut commands = Vec::new();
     while let Ok(cmd) = rx.try_recv() {
         commands.push(cmd);
@@ -326,7 +342,11 @@ async fn expired_market_seals_without_settlement_successor_records_and_stale_res
             .unwrap();
         assert_eq!(
             instrument.info().unwrap()["start_price"],
-            "2392.6418531263384125"
+            if id == OLD {
+                "2392.6418531263384125"
+            } else {
+                "2392.6685730891607572"
+            }
         );
         let trades = catalog
             .trades()

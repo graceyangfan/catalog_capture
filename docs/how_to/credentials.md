@@ -47,25 +47,20 @@ Only a **complete** pair is used. Key without secret (or the reverse) → public
 
 ## Binance Spot SBE exception
 
-`kind = "binance_spot"` deliberately does **not** fall back to public JSON
-streams. It records the SBE stream and therefore requires a complete Binance
-**Ed25519** key pair. Set the normal Binance variables, use an id-scoped pair,
-or create the dedicated ignored TOML file:
+For `kind = "binance_spot"`, use the API key issued by Binance for an Ed25519
+key pair. The [Spot SBE handshake](https://github.com/binance/binance-spot-api-docs/blob/master/sbe-market-data-streams.md)
+uses only `X-MBX-APIKEY`. Keep the signing key off the recorder. No trading
+permissions are needed. Any IP allowlist must include the recorder.
 
-```bash
-export CAPTURE_VENUE_BINANCE_SPOT_SBE_API_KEY='...'
-export CAPTURE_VENUE_BINANCE_SPOT_SBE_PRIVATE_KEY='...'
-```
+The recorder checks `BINANCE_SBE_CREDENTIALS_FILE`, then the default
+`env/binance-spot-sbe.toml` when no path is configured. Set file permissions
+to 600. A configured file must exist and contain a nonempty `api_key`.
+Older files may include `private_key`, which is ignored. Other fields,
+including `api_secret`, are rejected.
 
-The key must have access to Binance Spot SBE market data; no trade permission is
-needed for this recorder. Missing or partial credentials make `run` fail before
-the node starts rather than silently selecting the JSON transport.
-
-`BINANCE_SBE_CREDENTIALS_FILE` overrides the default
-`env/binance-spot-sbe.toml`. The file must contain only `api_key` and
-`private_key` and must not be group/world readable. `private_key` is the local
-Ed25519 signing key, not Binance's HMAC Secret Key. It is parsed as data, never
-executed as a shell script. The legacy `api_secret` field is rejected.
+Without a file, set `CAPTURE_VENUE_<ID>_API_KEY` or `BINANCE_API_KEY`.
+The venue-specific value takes precedence. Missing keys stop startup.
+The recorder always uses SBE for this venue.
 
 For the Predict + Binance recorder, create the two ignored files:
 
@@ -76,20 +71,11 @@ cp examples/binance-spot-sbe.credentials.toml.example env/binance-spot-sbe.toml
 chmod 600 env/predictfun.toml env/binance-spot-sbe.toml
 ```
 
-Set `api_key` in `env/predictfun.toml`. Set the Binance API key and matching
-Ed25519 `private_key` in `env/binance-spot-sbe.toml`:
+Set `api_key` in `env/predictfun.toml`. In `env/binance-spot-sbe.toml` use only
 
 ```toml
 api_key = "the-api-key-id-returned-by-binance"
-private_key = """<complete local Ed25519 private key in PKCS#8 PEM format>"""
 ```
-
-Retain the PEM header, footer and embedded newlines when pasting the local key.
-
-The private key is mapped internally to NautilusTrader's generic
-`BinanceDataClientConfig.api_secret` field because that upstream field carries
-the signing credential for both Binance authentication modes. The user-facing
-SBE file intentionally calls it `private_key`; `api_secret` is not accepted.
 
 Build the single product CLI with the two required adapters, then validate and run the
 canonical 5m/15m profile. Credential paths are passed explicitly; they are not placed in

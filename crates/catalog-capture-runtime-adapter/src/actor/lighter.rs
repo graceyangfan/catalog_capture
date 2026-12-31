@@ -33,6 +33,66 @@ use super::*;
 use crate::lighter_updown::oi_type;
 
 pub(super) const LIGHTER_TIMER: &str = "lighter_updown_refresh";
+impl crate::lighter_updown::LighterCaptureState {
+    // As in Predict, a confirmed window schedules its own successor. The
+    // one-second timer still retires expired partitions independently of REST.
+    fn next_discovery_ns(&self, now: u64) -> u64 {
+        const NS: u64 = 1_000_000_000;
+        let mut deadline = u64::MAX;
+        for cfg in &self.configs {
+            let mut current_end = None;
+            let mut successor = None;
+            for instrument in self.markets.values() {
+                let Some(info) = instrument.info() else {
+                    continue;
+                };
+                if info.get_str("event_tag") != Some(cfg.tag.as_str()) {
+                    continue;
+                }
+                let Some(start) = info.get("observation_start_ms").and_then(|v| v.as_u64()) else {
+                    continue;
+                };
+                let start = start.saturating_mul(1_000_000);
+                let Some(end) = instrument.expiration_ns().map(|n| n.as_u64()) else {
+                    continue;
+                };
+                if end <= now {
+                    continue;
+                }
+                if start > now {
+                    successor = Some(start);
+                    deadline = deadline.min(start + NS);
+                } else {
+                    current_end = Some(end);
+                    if !info.contains_key("start_price") {
+                        // Check the WS observation first, then allow bounded REST repair.
+                        let delay = if now - start < 2 * NS {
+                            1
+                        } else {
+                            cfg.refresh_secs.min(3)
+                        };
+                        deadline = deadline.min(now + delay * NS);
+                    }
+                }
+            }
+            let retry = now + cfg.refresh_secs * NS;
+            match current_end {
+                Some(end) if successor == Some(end) => {}
+                Some(end) => {
+                    let prefetch_at = end.saturating_sub(cfg.prefetch_secs * NS);
+                    deadline = deadline.min(if prefetch_at > now {
+                        prefetch_at
+                    } else {
+                        retry.min(end)
+                    });
+                }
+                None => deadline = deadline.min(retry),
+            }
+        }
+        deadline
+    }
+}
+
 impl CatalogCaptureActor {
     pub(super) fn schedule_lighter(&mut self) -> Result<()> {
         if !self.lighter.enabled() {
@@ -62,9 +122,10 @@ impl CatalogCaptureActor {
                 || msgbus::exact_subscriber_count_index_prices(switchboard::get_index_price_topic(
                     id,
                 )) > 0
-                || msgbus::subscriptions_count_any(
-                    switchboard::get_custom_topic(&oi_type(&instrument)).as_str(),
-                )? > 0
+                || (id.venue.as_str() == "LIGHTER"
+                    && msgbus::subscriptions_count_any(
+                        switchboard::get_custom_topic(&oi_type(&instrument)).as_str(),
+                    )? > 0)
                 || msgbus::subscriptions_count_any(switchboard::get_instrument_topic(id).as_str())?
                     > 0;
             if !other {
@@ -124,8 +185,23 @@ impl CatalogCaptureActor {
                     )?;
                 }
             }
-            self.lighter.next_refresh_ns = 0;
             sealed?;
+        }
+        // Gamma discovery runs independently. A failed HTTP request may produce no
+        // response, so retry after a bounded wait and ignore late correlations.
+        // Refresh existing tokens too. Tick sizes may change before expiry.
+        if now >= self.lighter.pm_retry_ns
+            && self.lighter.configs.iter().any(|s| s.include_polymarket)
+        {
+            let request = self.request_instruments(
+                Some(Venue::new("POLYMARKET")),
+                None,
+                None,
+                Some(ClientId::new("POLYMARKET")),
+                Some(Params::new([("pm_updown".into(), json!(true))].into())),
+            )?;
+            self.lighter.pm_pending = Some(request);
+            self.lighter.pm_retry_ns = now + 30_000_000_000;
         }
         if self.lighter.pending.is_none() && now >= self.lighter.next_refresh_ns {
             let params = Params::new(
@@ -174,6 +250,73 @@ impl CatalogCaptureActor {
         }
         Ok(())
     }
+    pub(super) fn apply_pm_updown_response(
+        &mut self,
+        response: &InstrumentsResponse,
+    ) -> Result<()> {
+        self.lighter.pm_pending = None;
+        let now = self.clock().timestamp_ns().as_u64();
+        let refresh_secs = self
+            .lighter
+            .configs
+            .iter()
+            .filter(|s| s.include_polymarket)
+            .map(|s| s.refresh_secs)
+            .min()
+            .unwrap_or(5);
+        self.lighter.pm_retry_ns = now + refresh_secs * 1_000_000_000;
+        let slugs: Vec<_> = self
+            .lighter
+            .configs
+            .iter()
+            .flat_map(|s| s.polymarket_slugs(now / 1_000_000_000))
+            .collect();
+        for instrument in &response.data {
+            let id = instrument.id();
+            let Some(info) = instrument.info() else {
+                continue;
+            };
+            let Some(slug) = info.get_str("market_slug") else {
+                continue;
+            };
+            if id.venue.as_str() != "POLYMARKET"
+                || !slugs.iter().any(|s| s == slug)
+                || instrument
+                    .expiration_ns()
+                    .is_none_or(|end| end.as_u64() <= now)
+            {
+                continue;
+            }
+            let old = self.lighter.markets.get(&id);
+            if old.is_some_and(|i| {
+                i.price_increment() == instrument.price_increment()
+                    && i.expiration_ns() == instrument.expiration_ns()
+            }) {
+                continue;
+            }
+            let is_new = old.is_none();
+            let previous = self.plan.clone();
+            self.submit_instrument(instrument.clone())?;
+            crate::actor_runtime::optional_flush_all(&self.instrument_runtime)?;
+            self.lighter.markets.insert(id, instrument.clone());
+            self.sync_plan_state();
+            if is_new {
+                self.subscribe_plan(&capture_plan_difference(&self.plan, &previous))?;
+            }
+            let kind = if is_new {
+                "prepared"
+            } else {
+                "definition_updated"
+            };
+            self.lighter_audit(
+                kind,
+                instrument,
+                json!({"market_slug":slug, "tick":instrument.price_increment().to_string()}),
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn apply_lighter_response(&mut self, response: &InstrumentsResponse) -> Result<()> {
         self.lighter.pending = None;
         if let Some(error) = response
@@ -237,10 +380,13 @@ impl CatalogCaptureActor {
                 instrument,
                 json!({
                     "start_price": info.get("start_price"),
+                    "series": tag,
+                    "observation_start_ms": info.get("observation_start_ms"),
                     "active_market_count": self.lighter.markets.len(),
                 }),
             )?;
         }
+        self.lighter.next_refresh_ns = self.lighter.next_discovery_ns(now);
         Ok(())
     }
     fn lighter_audit(
@@ -266,8 +412,9 @@ impl CatalogCaptureActor {
         Ok(())
     }
     fn seal_lighter_partitions(&self, remove: &CapturePlan) -> Result<()> {
-        let mut result =
-            self.seal_removed_market_partitions(remove, |id| id.venue.as_str() == "LIGHTER");
+        let mut result = self.seal_removed_market_partitions(remove, |id| {
+            matches!(id.venue.as_str(), "LIGHTER" | "POLYMARKET")
+        });
         for spec in &remove.custom_data {
             if spec.data_type.type_name() == "LighterOpenInterest"
                 && let Some(runtime) = &self.custom_data_runtime

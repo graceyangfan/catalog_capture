@@ -29,7 +29,7 @@ venues → catalog-capture-cli + TOML
 - **Rust catalog layout only** — `rust_canonical_only` (Nautilus `ParquetDataCatalog`)
 - **Venue adapters** — Binance Futures/Spot SBE, Bybit, Deribit, OKX,
   Hyperliquid, Lighter/Robinhood Chain, Extended, Bitfinex Spot L3, and Predict (`venue-*` features)
-- **Lighter binary options** — fixed markets and automatic 15m capture via
+- **Lighter binary options** — fixed markets and automatic 5m/15m capture via
   [nautilus-lighter-ext](crates/nautilus-lighter-ext/README.md) (`venue-lighter-ext`);
   [operator guide](docs/how_to/lighter-binary-capture.md) and
   [rolling profile](examples/capture.lighter-updown-15m.toml)
@@ -76,6 +76,7 @@ Data: `./data/…` (gitignored). Catalog layout: [docs/concepts/catalog_layout.m
 | Config | Use |
 |--------|-----|
 | **`examples/capture.multi-venue-mainnet.toml`** | Multi-venue instruments, quotes, trades and order-book data |
+| [BTC and ETH 5m and 15m](examples/capture.btc-eth-updown-5m-15m.toml) | Predict.fun and Lighter books and trades, Chainlink via Lighter, Binance Spot BTCUSDT and ETHUSDT trades |
 | `examples/capture.predict-native.toml` | Predict BTC 5m native YES depth and trades |
 | `examples/capture.predict-crypto-updown.toml` | BTC/ETH/BNB 5m/15m Predict depth/trades plus Binance Spot SBE |
 | `examples/capture.extended-btc-perp.toml` | Extended BTC perpetual public market data |

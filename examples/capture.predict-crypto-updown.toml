@@ -2,7 +2,7 @@
 # Run from the repository root. No market IDs or credentials belong in this file.
 # Required features: venue-predict,venue-binance. No Futures or HIP4 in this profile.
 # Predict key: ignored env/predictfun.toml, or PREDICT_CREDENTIALS_FILE.
-# Spot SBE credentials: ignored env/binance-spot-sbe.toml (api_key + private_key).
+# Spot SBE credentials: ignored env/binance-spot-sbe.toml (api_key only).
 
 [runtime]
 capture_seconds = 0

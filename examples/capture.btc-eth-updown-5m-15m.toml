@@ -1,0 +1,123 @@
+# BTC and ETH Up/Down (5m, 15m). Run from the repository root.
+# Features: venue-lighter-ext,venue-predict,venue-binance.
+# Credentials: env/predictfun.toml and env/binance-spot-sbe.toml (Ed25519).
+# Market data only. Retrieve official settlement results separately.
+
+[runtime]
+capture_seconds = 0
+timeout_disconnection_secs = 20
+node_name = "BTC-ETH-UPDOWN-001"
+
+[runtime.metrics]
+enabled = true
+bind_addr = "127.0.0.1"
+port = 9898
+refresh_interval_secs = 5
+
+[output]
+catalog_uri = "file://./data/btc-eth-updown-5m-15m"
+queue_capacity = 50000
+overflow_policy = "fail_fast"
+
+[output.lifecycle]
+mode = "segment"
+
+[output.lifecycle.seal]
+enabled = true
+schedule = "00:00"
+timezone = "UTC"
+interval_secs = 3600
+
+[[venues]]
+id = "predict_main"
+kind = "predict"
+
+[[venues]]
+id = "LIGHTER"
+kind = "lighter_binary"
+environment = "mainnet"
+
+[[venues]]
+id = "binance_spot_sbe"
+kind = "binance_spot"
+environment = "live"
+
+# Lighter
+# Lighter records the Up book, trades, OI and 1s Chainlink BTC/USD or ETH/USD
+# observations. Prefetch the next round 120s before expiry.
+[[capture.lighter_updown]]
+tag = "btc-updown-5m"
+refresh_secs = 5
+prefetch_secs = 120
+
+[[capture.lighter_updown]]
+tag = "btc-updown-15m"
+refresh_secs = 5
+prefetch_secs = 120
+
+[[capture.lighter_updown]]
+tag = "eth-updown-5m"
+refresh_secs = 5
+prefetch_secs = 120
+
+[[capture.lighter_updown]]
+tag = "eth-updown-15m"
+refresh_secs = 5
+prefetch_secs = 120
+
+# Predict.fun
+# Discover each round separately. Preserve both definitions and native YES
+# depth and trades. The control snapshot is not written to the catalog.
+[[capture.custom_data]]
+type_name = "PredictCryptoUpDown"
+[capture.custom_data.metadata]
+price_feed_symbol = "BTCUSDT"
+title_asset = "Bitcoin"
+interval_secs = "300"
+record_snapshot = "false"
+record_depth = "true"
+record_trades = "true"
+
+[[capture.custom_data]]
+type_name = "PredictCryptoUpDown"
+[capture.custom_data.metadata]
+price_feed_symbol = "BTCUSDT"
+title_asset = "Bitcoin"
+interval_secs = "900"
+record_snapshot = "false"
+record_depth = "true"
+record_trades = "true"
+
+[[capture.custom_data]]
+type_name = "PredictCryptoUpDown"
+[capture.custom_data.metadata]
+price_feed_symbol = "ETHUSDT"
+title_asset = "Ethereum"
+interval_secs = "300"
+record_snapshot = "false"
+record_depth = "true"
+record_trades = "true"
+
+[[capture.custom_data]]
+type_name = "PredictCryptoUpDown"
+[capture.custom_data.metadata]
+price_feed_symbol = "ETHUSDT"
+title_asset = "Ethereum"
+interval_secs = "900"
+record_snapshot = "false"
+record_depth = "true"
+record_trades = "true"
+
+# Binance Spot SBE
+# Each spot trade stream is shared by both periods.
+[[capture.instruments]]
+instrument_id = "BTCUSDT.BINANCE"
+
+[[capture.trades]]
+instrument_id = "BTCUSDT.BINANCE"
+
+[[capture.instruments]]
+instrument_id = "ETHUSDT.BINANCE"
+
+[[capture.trades]]
+instrument_id = "ETHUSDT.BINANCE"

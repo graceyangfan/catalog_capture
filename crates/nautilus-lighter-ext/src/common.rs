@@ -72,28 +72,28 @@ pub fn open_interest_market(data_type: &DataType) -> anyhow::Result<u64> {
     Ok(market)
 }
 
-/// A canonical public 15m Up/Down event tag, also safe in an HTTP query.
+/// A canonical public 5m or 15m Up/Down event tag, also safe in an HTTP query.
 pub fn validate_updown_tag(tag: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
-        tag.ends_with("-updown-15m")
+        (tag.ends_with("-updown-5m") || tag.ends_with("-updown-15m"))
             && tag
                 .bytes()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
-        "invalid Lighter 15m event tag {tag}"
+        "invalid Lighter 5m/15m event tag {tag}"
     );
     Ok(())
 }
 
 pub(crate) fn validate_universe(tags: &[String], prefetch_secs: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !tags.is_empty() && tags.len() <= 2 && prefetch_secs <= 300,
+        !tags.is_empty() && tags.len() <= 4 && prefetch_secs <= 300,
         "invalid Lighter rolling instrument request"
     );
     for tag in tags {
         validate_updown_tag(tag)?;
     }
     anyhow::ensure!(
-        tags.len() == 1 || tags[0] != tags[1],
+        tags.iter().collect::<std::collections::BTreeSet<_>>().len() == tags.len(),
         "duplicate Lighter event tag"
     );
     Ok(())
@@ -102,6 +102,24 @@ pub(crate) fn validate_universe(tags: &[String], prefetch_secs: u64) -> anyhow::
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rolling_universe_allows_four_distinct_series_only() {
+        let mut tags = [
+            "btc-updown-5m",
+            "btc-updown-15m",
+            "eth-updown-5m",
+            "eth-updown-15m",
+        ]
+        .map(String::from)
+        .to_vec();
+        validate_universe(&tags, 120).unwrap();
+        tags.push("sol-updown-5m".into());
+        assert!(validate_universe(&tags, 120).is_err());
+        tags.pop();
+        tags[3] = tags[2].clone();
+        assert!(validate_universe(&tags, 120).is_err());
+    }
+
     #[test]
     fn quantizes_decimal_oracle_with_ties_to_even() {
         for (source, expected) in [

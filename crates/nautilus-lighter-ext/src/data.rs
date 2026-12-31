@@ -200,6 +200,7 @@ impl DataClient for LighterBinaryDataClient {
             self.cancellation = self.tasks.cancellation_token();
         }
 
+        self.http_client.reset_calendar();
         let contexts = if self.config.market_ids.is_empty() {
             Vec::new()
         } else {

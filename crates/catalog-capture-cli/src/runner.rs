@@ -89,7 +89,7 @@ use nautilus_predict::{
 #[cfg(feature = "venue-binance")]
 use crate::credentials::binance_credentials;
 #[cfg(feature = "venue-binance")]
-use crate::credentials::binance_spot_sbe_credentials;
+use crate::credentials::binance_spot_sbe_api_key;
 #[cfg(feature = "venue-bybit")]
 use crate::credentials::bybit_credentials;
 #[cfg(feature = "venue-deribit")]
@@ -292,19 +292,13 @@ pub async fn run_capture_with_plan_and_reports(
             }
             #[cfg(feature = "venue-binance")]
             VenueRuntimeConfig::BinanceSpot { id, environment } => {
-                let creds = binance_spot_sbe_credentials(id)?;
-                anyhow::ensure!(
-                    api_key_secret_present(&creds),
-                    "Binance Spot SBE venue `{id}` requires an Ed25519 API key and private key; \
-                     set the matching CAPTURE_VENUE_<ID>_API_KEY/PRIVATE_KEY or \
-                     BINANCE_API_KEY/BINANCE_PRIVATE_KEY pair"
-                );
+                let api_key = binance_spot_sbe_api_key(id)?;
                 let load_ids = binance_instrument_id_strings(
                     &plan,
                     nautilus_binance::common::enums::BinanceProductType::Spot,
                 );
                 log::info!(
-                    "Configuring venue {} (Spot SBE, {environment:?}, credentials=from_env, load_ids={})",
+                    "Configuring venue {} (Spot SBE, {environment:?}, load_ids={})",
                     id,
                     if load_ids.is_empty() {
                         "all".to_string()
@@ -327,8 +321,7 @@ pub async fn run_capture_with_plan_and_reports(
                     Box::new(BinanceDataClientConfig {
                         product_type: nautilus_binance::common::enums::BinanceProductType::Spot,
                         environment: *environment,
-                        api_key: creds.api_key.map(SecretString::from),
-                        api_secret: creds.api_secret.map(SecretString::from),
+                        api_key: Some(SecretString::from(api_key)),
                         spot_market_data_mode:
                             nautilus_binance::config::BinanceSpotMarketDataMode::Sbe,
                         instrument_provider,
@@ -875,13 +868,28 @@ fn persist_capture_run_metadata(
 fn polymarket_data_config(
     config: &EffectiveConfig,
 ) -> nautilus_polymarket::config::PolymarketDataClientConfig {
+    let selectors = config.lighter_updown.clone();
+    let paired = selectors.iter().any(|s| s.include_polymarket);
+    let mut filters: Vec<Arc<dyn nautilus_polymarket::filters::InstrumentFilter>> = Vec::new();
+    if paired {
+        filters.push(Arc::new(
+            nautilus_polymarket::filters::MarketSlugFilter::new(move || {
+                let now = chrono::Utc::now().timestamp() as u64;
+                selectors
+                    .iter()
+                    .flat_map(|s| s.polymarket_slugs(now))
+                    .collect()
+            }),
+        ));
+    }
     nautilus_polymarket::config::PolymarketDataClientConfig {
+        filters,
         instrument_config: Some(Default::default()),
         update_instruments_interval_mins: None,
         resolve_poll_enabled: false,
         // Repeated venue books update the existing Native book rather than creating
         // a new recording segment for every full snapshot. Recovery still resets it.
-        compute_effective_deltas: config.matched_sports.is_some(),
+        compute_effective_deltas: paired || config.matched_sports.is_some(),
         ..Default::default()
     }
 }

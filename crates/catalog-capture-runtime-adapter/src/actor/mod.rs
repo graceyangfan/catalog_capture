@@ -241,8 +241,8 @@ impl CatalogCaptureActor {
             "duplicate Lighter series"
         );
         anyhow::ensure!(
-            config.lighter_updown.len() <= 2,
-            "at most two Lighter series supported"
+            config.lighter_updown.len() <= crate::lighter_updown::MAX_UPDOWN_SERIES,
+            "at most four Lighter series supported"
         );
         anyhow::ensure!(
             config.lighter_updown.is_empty() || config.capture.lifecycle.is_segment_mode(),
@@ -2231,6 +2231,7 @@ mod tests {
             .lighter_updown
             .push(crate::LighterUpDownCaptureConfig {
                 tag: "eth-updown-15m".into(),
+                include_polymarket: false,
                 client_id: "LIGHTER".into(),
                 refresh_secs: 10,
                 prefetch_secs: 30,

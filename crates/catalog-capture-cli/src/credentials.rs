@@ -12,14 +12,9 @@
 //  limitations under the License.
 // -------------------------------------------------------------------------------------------------
 
-//! Venue credentials — two modes only:
-//!
-//! 1. **Public** (default): `api_key` / `api_secret` = `None`
-//! 2. **Authenticated**: both key and secret set from env (complete pair)
-//!
-//! General venue configuration never carries secrets. Predict and Binance Spot
-//! SBE accept dedicated ignored TOML credential files; incomplete env pairs stay
-//! public for venues that permit unauthenticated data.
+//! General venue credentials use complete key/secret pairs where required.
+//! Predict and Binance Spot SBE use only API keys from dedicated, ignored
+//! TOML files or the environment. Capture profiles never contain secrets.
 
 use std::{env, fs, path::Path};
 
@@ -67,15 +62,11 @@ fn scoped(venue_id: &str, suffix: &str) -> String {
 }
 
 fn read_pair(venue_id: &str, kind: &str) -> ApiKeySecret {
-    read_pair_with_value_name(venue_id, kind, "API_SECRET")
-}
-
-fn read_pair_with_value_name(venue_id: &str, kind: &str, value_name: &str) -> ApiKeySecret {
     let kind = kind.to_ascii_uppercase();
     let key = env_nonempty(&scoped(venue_id, "API_KEY"))
         .or_else(|| env_nonempty(&format!("{kind}_API_KEY")));
-    let value = env_nonempty(&scoped(venue_id, value_name))
-        .or_else(|| env_nonempty(&format!("{kind}_{value_name}")));
+    let value = env_nonempty(&scoped(venue_id, "API_SECRET"))
+        .or_else(|| env_nonempty(&format!("{kind}_API_SECRET")));
     match (key, value) {
         (Some(api_key), Some(api_secret)) => ApiKeySecret {
             api_key: Some(api_key),
@@ -89,29 +80,27 @@ pub fn binance_credentials(venue_id: &str) -> ApiKeySecret {
     read_pair(venue_id, "BINANCE")
 }
 
-/// Reads Binance Spot SBE credentials from an operator-owned TOML file, falling
-/// back to an Ed25519 `API_KEY`/`PRIVATE_KEY` environment pair for container
-/// deployments. The private-key naming is deliberate: SBE must not accept a
-/// Binance HMAC `API_SECRET` by accident.
-///
-/// The file boundary deliberately mirrors Predict: callers supply data, never
-/// executable shell. This keeps private keys out of capture TOML and avoids a
-/// launcher sourcing arbitrary code.
+/// Spot SBE authenticates the WebSocket handshake with the API key alone.
 #[cfg(feature = "venue-binance")]
-pub fn binance_spot_sbe_credentials(venue_id: &str) -> Result<ApiKeySecret> {
-    let configured_path = env_nonempty("BINANCE_SBE_CREDENTIALS_FILE");
+pub fn binance_spot_sbe_api_key(venue_id: &str) -> Result<String> {
+    if let Some(path) = env_nonempty("BINANCE_SBE_CREDENTIALS_FILE") {
+        return read_binance_spot_sbe_api_key(Path::new(&path));
+    }
     let default_path = Path::new("env/binance-spot-sbe.toml");
-    if let Some(path) = configured_path.as_deref() {
-        return read_api_key_private_key_file(Path::new(path), "Binance Spot SBE");
+    if default_path.try_exists()? {
+        return read_binance_spot_sbe_api_key(default_path);
     }
-    if default_path.exists() {
-        return read_api_key_private_key_file(default_path, "Binance Spot SBE");
-    }
-    Ok(binance_spot_sbe_env_credentials(venue_id))
+    binance_spot_sbe_env_api_key(venue_id)
 }
 
-fn binance_spot_sbe_env_credentials(venue_id: &str) -> ApiKeySecret {
-    read_pair_with_value_name(venue_id, "BINANCE", "PRIVATE_KEY")
+#[cfg(feature = "venue-binance")]
+fn binance_spot_sbe_env_api_key(venue_id: &str) -> Result<String> {
+    let scoped_key = scoped(venue_id, "API_KEY");
+    env_nonempty(&scoped_key)
+        .or_else(|| env_nonempty("BINANCE_API_KEY"))
+        .with_context(|| format!(
+            "Binance Spot SBE venue `{venue_id}` requires an Ed25519 API key in env/binance-spot-sbe.toml, {scoped_key} or BINANCE_API_KEY"
+        ))
 }
 
 #[cfg(any(feature = "venue-deribit", test))]
@@ -157,14 +146,19 @@ struct PredictCredentialFile {
     api_key: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[cfg(feature = "venue-binance")]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ApiKeyPrivateKeyFile {
+struct BinanceSpotSbeCredentialFile {
     api_key: String,
-    private_key: String,
+    // Older deployments included a signing key. Discard it during deserialization.
+    #[serde(default, rename = "private_key")]
+    _legacy_private_key: serde::de::IgnoredAny,
 }
 
-fn read_api_key_private_key_file(path: &Path, label: &str) -> Result<ApiKeySecret> {
+#[cfg(feature = "venue-binance")]
+fn read_binance_spot_sbe_api_key(path: &Path) -> Result<String> {
+    let label = "Binance Spot SBE";
     let metadata = fs::metadata(path)
         .with_context(|| format!("failed to stat {label} credential file {}", path.display()))?;
     anyhow::ensure!(
@@ -183,24 +177,19 @@ fn read_api_key_private_key_file(path: &Path, label: &str) -> Result<ApiKeySecre
     }
     let content = fs::read_to_string(path)
         .with_context(|| format!("failed to read {label} credential file {}", path.display()))?;
-    let credentials: ApiKeyPrivateKeyFile = toml::from_str(&content)
-        .with_context(|| format!("failed to parse {label} credential file {}", path.display()))?;
+    // TOML parse diagnostics can echo the credential line.
+    let credentials: BinanceSpotSbeCredentialFile = toml::from_str(&content).map_err(|_| {
+        anyhow::anyhow!(
+            "invalid {label} credential file {} (expected api_key)",
+            path.display()
+        )
+    })?;
     let api_key = credentials.api_key.trim();
-    let private_key = credentials.private_key.trim();
     anyhow::ensure!(
         !api_key.is_empty(),
         "{label} credential api_key must be non-empty"
     );
-    anyhow::ensure!(
-        !private_key.is_empty(),
-        "{label} credential private_key must be non-empty"
-    );
-    Ok(ApiKeySecret {
-        api_key: Some(api_key.to_string()),
-        // NautilusTrader's generic Binance config calls this field `api_secret`,
-        // but for SBE it carries the Ed25519 private key, not an HMAC secret.
-        api_secret: Some(private_key.to_string()),
-    })
+    Ok(api_key.to_owned())
 }
 
 /// Reads a Predict API key from the local ignored TOML file.
@@ -295,8 +284,9 @@ pub fn api_key_secret_present(creds: &ApiKeySecret) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::{fs, sync::Mutex};
+
+    use super::*;
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -376,69 +366,49 @@ mod tests {
 
     #[cfg(feature = "venue-binance")]
     #[test]
-    fn binance_spot_sbe_toml_is_data_not_shell() {
+    fn binance_spot_sbe_key_only_and_legacy_files() {
         let path = std::env::temp_dir().join(format!(
             "catalog-capture-binance-sbe-credentials-{}.toml",
             std::process::id()
         ));
-        fs::write(&path, "api_key = \"key\"\nprivate_key = \"private-key\"\n")
-            .expect("credential fixture");
+        fs::write(&path, "api_key = \" test-key \"\n").unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
-                .expect("private fixture permissions");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(read_binance_spot_sbe_api_key(&path).is_err());
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         }
-
-        assert_eq!(
-            read_api_key_private_key_file(&path, "Binance Spot SBE").expect("credential parse"),
-            ApiKeySecret {
-                api_key: Some("key".to_string()),
-                api_secret: Some("private-key".to_string()),
-            }
-        );
-        let _ = fs::remove_file(path);
+        assert_eq!(read_binance_spot_sbe_api_key(&path).unwrap(), "test-key");
+        fs::write(&path, "api_key = \"test-key\"\nprivate_key = \"unused\"\n").unwrap();
+        assert_eq!(read_binance_spot_sbe_api_key(&path).unwrap(), "test-key");
+        for invalid in [
+            "api_key = \"  \"",
+            "private_key = \"unused\"",
+            "api_key = \"test-key\"\napi_secret = \"unused\"",
+            "api_key = \"test-key",
+        ] {
+            fs::write(&path, invalid).unwrap();
+            let error = format!("{:#}", read_binance_spot_sbe_api_key(&path).unwrap_err());
+            assert!(!error.contains("test-key"));
+            assert!(!error.contains("unused"));
+        }
+        fs::remove_file(path).unwrap();
     }
 
     #[cfg(feature = "venue-binance")]
     #[test]
-    fn binance_spot_sbe_rejects_api_secret_file_field() {
-        let path = std::env::temp_dir().join(format!(
-            "catalog-capture-binance-sbe-legacy-credentials-{}.toml",
-            std::process::id()
-        ));
-        fs::write(&path, "api_key = \"key\"\napi_secret = \"hmac-secret\"\n")
-            .expect("credential fixture");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
-                .expect("private fixture permissions");
-        }
-
-        assert!(read_api_key_private_key_file(&path, "Binance Spot SBE").is_err());
-        let _ = fs::remove_file(path);
-    }
-
-    #[cfg(feature = "venue-binance")]
-    #[test]
-    fn binance_spot_sbe_env_uses_private_key_not_api_secret() {
+    fn binance_spot_sbe_env_needs_only_an_api_key() {
         let _g = ENV_LOCK.lock().unwrap();
         clear();
-        set("BINANCE_API_KEY", "key");
-        set("BINANCE_API_SECRET", "hmac-secret");
-        assert_eq!(
-            binance_spot_sbe_env_credentials("binance_spot_sbe"),
-            ApiKeySecret::default()
-        );
-        set("BINANCE_PRIVATE_KEY", "private-key");
-        assert_eq!(
-            binance_spot_sbe_env_credentials("binance_spot_sbe"),
-            ApiKeySecret {
-                api_key: Some("key".to_string()),
-                api_secret: Some("private-key".to_string()),
-            }
-        );
+        let read = || binance_spot_sbe_env_api_key("binance_spot_sbe");
+        assert!(read().is_err());
+        set("BINANCE_API_KEY", "global-key");
+        assert_eq!(read().unwrap(), "global-key");
+        set("BINANCE_PRIVATE_KEY", "unused");
+        set("BINANCE_API_SECRET", "unused");
+        set("CAPTURE_VENUE_BINANCE_SPOT_SBE_API_KEY", "scoped-key");
+        assert_eq!(read().unwrap(), "scoped-key");
         clear();
     }
 }

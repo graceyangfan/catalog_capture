@@ -2032,6 +2032,104 @@ fn lighter_binary_fixed_fixture_resolves_all_five_families() {
     assert!(validate_runtime(&resolve_config(invalid).unwrap()).is_err());
 }
 
+#[cfg(all(
+    feature = "venue-lighter-ext",
+    feature = "venue-binance",
+    feature = "venue-predict"
+))]
+#[test]
+fn lighter_btc_eth_profile_records_four_series_with_predict_and_binance() {
+    let profile = include_str!("../../../../examples/capture.btc-eth-updown-5m-15m.toml");
+    let config = resolve_config(toml::from_str(profile).unwrap()).unwrap();
+    validate_runtime(&config).unwrap();
+    assert_eq!(config.venues.len(), 3);
+    assert_eq!(config.lighter_updown.len(), 4);
+    assert_eq!(config.plan.custom_data.len(), 4);
+    assert_eq!(config.plan.trades.len(), 2);
+    assert_eq!(config.plan.instruments.len(), 2);
+    assert!(config.plan.instrument_closes.is_empty());
+    assert!(config.plan.custom_data_requests.is_empty());
+    for (asset, title) in [("BTC", "Bitcoin"), ("ETH", "Ethereum")] {
+        let symbol = format!("{asset}USDT");
+        let spot = format!("{symbol}.BINANCE");
+        assert!(
+            config
+                .plan
+                .trades
+                .iter()
+                .any(|t| t.instrument_id.to_string() == spot)
+        );
+        assert!(
+            config
+                .plan
+                .instruments
+                .iter()
+                .any(|t| t.instrument_id.to_string() == spot)
+        );
+        for period in [300_u64, 900] {
+            let tag = format!("{}-updown-{}m", asset.to_ascii_lowercase(), period / 60);
+            let series = config.lighter_updown.iter().find(|s| s.tag == tag).unwrap();
+            assert!(!series.include_polymarket);
+            assert_eq!(series.prefetch_secs, 120);
+            assert!(series.polymarket_slugs(period - 120).is_empty());
+            assert!(config.plan.custom_data.iter().any(|spec| {
+                spec.data_type.type_name() == "PredictCryptoUpDown"
+                    && !spec.records_payload()
+                    && spec.data_type.metadata().is_some_and(|m| {
+                        m.get("price_feed_symbol")
+                            .and_then(serde_json::Value::as_str)
+                            == Some(symbol.as_str())
+                            && m.get("title_asset").and_then(serde_json::Value::as_str)
+                                == Some(title)
+                            && m.get("interval_secs").and_then(serde_json::Value::as_str)
+                                == Some(period.to_string().as_str())
+                            && m.get("record_depth").and_then(serde_json::Value::as_str)
+                                == Some("true")
+                            && m.get("record_trades").and_then(serde_json::Value::as_str)
+                                == Some("true")
+                    })
+            }));
+        }
+    }
+    let mut missing: CliConfigFile = toml::from_str(profile).unwrap();
+    missing.capture.lighter_updown[0].include_polymarket = true;
+    assert!(resolve_config(missing).is_err());
+}
+
+#[cfg(all(
+    feature = "venue-lighter-ext",
+    feature = "venue-binance",
+    feature = "venue-polymarket"
+))]
+#[test]
+fn lighter_optional_polymarket_pairing_prefetches_supported_series() {
+    let profile = include_str!("../../../../examples/capture.btc-eth-updown-5m-15m.toml");
+    let profile = format!("{profile}\n[[venues]]\nid = \"POLYMARKET\"\nkind = \"polymarket\"\n");
+    let paired = |text: &str| {
+        let mut file: CliConfigFile = toml::from_str(text).unwrap();
+        for series in &mut file.capture.lighter_updown {
+            series.include_polymarket = true;
+        }
+        resolve_config(file)
+    };
+    let config = paired(&profile).unwrap();
+    validate_runtime(&config).unwrap();
+    for series in config.lighter_updown {
+        let tag = &series.tag;
+        let period = if tag.ends_with("-5m") { 300 } else { 900 };
+        assert_eq!(series.polymarket_slugs(period - 121), [format!("{tag}-0")]);
+        assert_eq!(
+            series.polymarket_slugs(period - 120),
+            [format!("{tag}-0"), format!("{tag}-{period}")]
+        );
+        assert_eq!(series.polymarket_slugs(period), [format!("{tag}-{period}")]);
+    }
+    for invalid in ["btc-updown-10m", "sol-updown-5m", "eth-updown-5m"] {
+        let text = profile.replace("btc-updown-5m", invalid);
+        assert!(paired(&text).is_err());
+    }
+}
+
 #[cfg(feature = "venue-lighter-ext")]
 #[test]
 fn lighter_rolling_profile_resolves_without_manual_market_ids() {

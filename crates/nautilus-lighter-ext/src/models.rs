@@ -50,6 +50,8 @@ pub struct MarketContext {
     pub instrument: InstrumentAny,
     pub source: OracleSource,
     pub start_secs: u64,
+    /// First exact, source-validated observation, shared across definition revisions.
+    pub opening: std::sync::Arc<std::sync::OnceLock<nautilus_model::types::Price>>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct OraclePoint {

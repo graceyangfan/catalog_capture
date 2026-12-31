@@ -1,12 +1,11 @@
 # Long-running Binance Spot SBE BTC/USDT L2 + trade capture.
 #
-# Binance Spot SBE needs an Ed25519 API key and its matching private key. Keep
-# them out of this file. The canonical operator setup is the ignored, mode-0600
+# Binance Spot SBE needs only an Ed25519 API key. Keep
+# it out of this file. The canonical operator setup is the ignored, mode-0600
 # TOML file `env/binance-spot-sbe.toml`; see docs/how_to/credentials.md.
-# Container deployments may instead set the scoped environment variables:
+# Container deployments may instead set the scoped API key:
 #
 #   export CAPTURE_VENUE_BINANCE_SPOT_SBE_API_KEY='...'
-#   export CAPTURE_VENUE_BINANCE_SPOT_SBE_PRIVATE_KEY='...'
 #
 # `depth` is deliberately omitted: this selects Binance's full diff-depth
 # stream. Nautilus performs the REST snapshot + sequence handoff and emits

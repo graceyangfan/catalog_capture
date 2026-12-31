@@ -6,7 +6,7 @@ Directly depends on the unmodified `nautilus-lighter` crate and re-exports it as
 
 Publishes `BinaryOption`, `TradeTick`, full L2 `OrderBookDeltas`, exact-Decimal
 `LighterOpenInterest` CustomData, and 16-decimal-place oracle `IndexPriceUpdate`.
-Fixed mainnet markets and automatic BTC/ETH 15m recording are supported through
+Fixed mainnet markets and automatic 5m and 15m recording are supported through
 `catalog-capture-cli` with `venue-lighter-ext`.
 
 See the [operator guide](../../docs/how_to/lighter-binary-capture.md),

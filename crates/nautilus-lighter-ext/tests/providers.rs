@@ -197,6 +197,14 @@ async fn discover_with_known(
     events: Vec<Value>,
     known: &HashMap<u64, MarketContext>,
 ) -> anyhow::Result<Vec<MarketContext>> {
+    discover_tag(events, known, "sample-updown-15m").await
+}
+
+async fn discover_tag(
+    events: Vec<Value>,
+    known: &HashMap<u64, MarketContext>,
+    tag: &str,
+) -> anyhow::Result<Vec<MarketContext>> {
     let response = json!({"code": 200, "events": events}).to_string();
     let router = Router::new().route("/events", get(move || async move { response }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -206,15 +214,35 @@ async fn discover_with_known(
     };
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let result = LighterBinaryHttpClient::new(&config)?
-        .request_universe(
-            &["sample-updown-15m".into()],
-            30,
-            known,
-            45_000_000_000_u64.into(),
-        )
+        .request_universe(&[tag.into()], 30, known, 45_000_000_000_u64.into())
         .await;
     server.abort();
     result
+}
+
+#[tokio::test]
+async fn rolling_btc_5m_uses_the_venue_oracle_and_expiry() {
+    use nautilus_model::instruments::Instrument;
+
+    let mut event = synthetic_event();
+    event["tag"] = json!("btc-updown-5m");
+    event["metadata"]["symbol"] = json!("btc");
+    event["metadata"]["duration"] = json!("5m");
+    event["recurrence_period_seconds"] = json!(300);
+    event["end_at"] = json!(360000);
+    event["order_books"][0]["end_timestamp"] = json!(360000);
+    event["order_books"][0]["symbol"] = json!("BTC-UPDOWN-5M-60");
+    let contexts = discover_tag(vec![event], &HashMap::new(), "btc-updown-5m")
+        .await
+        .unwrap();
+    assert_eq!(contexts.len(), 1);
+    let context = &contexts[0];
+    assert_eq!(context.start_secs, 60);
+    assert_eq!(context.source.channel(), "up_down_candle/btc/5m/1s");
+    assert_eq!(
+        context.instrument.expiration_ns().unwrap().as_u64(),
+        360_000_000_000
+    );
 }
 
 #[tokio::test]
@@ -296,4 +324,141 @@ async fn rolling_refresh_rejects_an_oracle_change_for_a_subscribed_market() {
     event["metadata"]["feed_id"] = json!("other-feed");
     let error = discover_with_known(vec![event], &known).await.unwrap_err();
     assert!(error.to_string().contains("oracle identity"));
+}
+
+#[tokio::test]
+async fn rate_limited_calendar_honors_retry_after_across_client_clones() {
+    use axum::http::StatusCode;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::new()
+        .route(
+            "/events",
+            get(|State(n): State<Arc<AtomicUsize>>| async move {
+                n.fetch_add(1, Ordering::AcqRel);
+                (StatusCode::TOO_MANY_REQUESTS, [("Retry-After", "180")])
+            }),
+        )
+        .with_state(Arc::clone(&calls));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = LighterBinaryHttpClient::new(&LighterBinaryDataClientConfig {
+        base_url_http: Some(format!("http://{}", listener.local_addr().unwrap())),
+        ..Default::default()
+    })
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let tags = ["sample-updown-15m".to_string()];
+    let known = HashMap::new();
+    let error = client
+        .request_universe(&tags, 120, &known, 60_000_000_000_u64.into())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("cooling down for 180s"));
+    // A later window on the actor clock cannot shorten a monotonic HTTP cooldown.
+    let later = client
+        .clone()
+        .request_universe(&tags, 120, &known, 960_000_000_000_u64.into())
+        .await
+        .unwrap();
+    assert!(later.is_empty());
+    assert_eq!(calls.load(Ordering::Acquire), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn batch_calendar_serves_next_window_during_shared_rest_cooldown() {
+    use axum::http::StatusCode;
+    use nautilus_model::instruments::Instrument;
+    let requests = Arc::new(AtomicUsize::new(0));
+    let repairs = Arc::new(AtomicUsize::new(0));
+    let events = requests.clone();
+    let candles = repairs.clone();
+    let router = Router::new()
+        .route(
+            "/events",
+            get(move |Query(q): Query<HashMap<String, String>>| async move {
+                assert!(!q.contains_key("tag"));
+                assert_eq!(q["event_kind"], "recurrent");
+                assert_eq!(q["start_from"], "0");
+                assert_eq!(q["start_before"], "2760000");
+                events.fetch_add(1, Ordering::AcqRel);
+                if q.contains_key("cursor") {
+                    return json!({"code":200,"events":[],"next_cursor":0}).to_string();
+                }
+                let mut rows = vec![synthetic_event()];
+                for (idx, start) in [60, 360].into_iter().enumerate() {
+                    let mut event = synthetic_event();
+                    event["tag"] = json!("other-updown-5m");
+                    event["event_id"] = json!(80 + idx);
+                    event["metadata"]["symbol"] = json!("other");
+                    event["metadata"]["duration"] = json!("5m");
+                    event["recurrence_period_seconds"] = json!(300);
+                    event["metadata"]["market_id"] = json!(9100 + idx);
+                    event["order_books"][0]["market_id"] = json!(9100 + idx);
+                    event["start_at"] = json!(start * 1000);
+                    event["end_at"] = json!((start + 300) * 1000);
+                    event["order_books"][0]["end_timestamp"] = event["end_at"].clone();
+                    rows.push(event);
+                }
+                json!({"code":200,"events":rows,"next_cursor":17}).to_string()
+            }),
+        )
+        .route(
+            "/upDownCandles",
+            get(move || async move {
+                candles.fetch_add(1, Ordering::AcqRel);
+                StatusCode::TOO_MANY_REQUESTS
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = LighterBinaryDataClientConfig {
+        base_url_http: Some(format!("http://{}", listener.local_addr().unwrap())),
+        ..Default::default()
+    };
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = LighterBinaryHttpClient::new(&config).unwrap();
+    let tags = [
+        "sample-updown-15m".to_string(),
+        "other-updown-5m".to_string(),
+    ];
+    let mut known = HashMap::new();
+    for (sec, n) in [
+        (60_u64, 2),
+        (61, 2),
+        (62, 2),
+        (75, 2),
+        (240, 3),
+        (359, 3),
+        (361, 2),
+        (900, 1),
+    ] {
+        let result = client
+            .request_universe(&tags, 120, &known, (sec * 1_000_000_000).into())
+            .await
+            .unwrap();
+        assert_eq!(result.len(), n);
+        if sec == 240 {
+            result
+                .iter()
+                .find(|c| c.market_id == 9101)
+                .unwrap()
+                .opening
+                .set(nautilus_lighter_ext::common::oracle_price(Decimal::from(42)).unwrap())
+                .unwrap();
+        }
+        if sec == 359 || sec == 361 {
+            let info = result
+                .iter()
+                .find(|c| c.market_id == 9101)
+                .unwrap()
+                .instrument
+                .info()
+                .unwrap();
+            assert_eq!(info.contains_key("start_price"), sec == 361);
+        }
+        known = result.into_iter().map(|c| (c.market_id, c)).collect();
+        assert_eq!(repairs.load(Ordering::Acquire), usize::from(sec >= 62));
+    }
+    assert_eq!(requests.load(Ordering::Acquire), 2);
+    server.abort();
 }

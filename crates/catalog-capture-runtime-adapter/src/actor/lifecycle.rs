@@ -600,7 +600,10 @@ impl CatalogCaptureActor {
         {
             return self.market_data_live.contains(&instrument_id) && configured();
         }
-        if self.lighter.enabled() && instrument_id.venue.as_str() == "LIGHTER" {
+        if (self.lighter.enabled() && instrument_id.venue.as_str() == "LIGHTER")
+            || (instrument_id.venue.as_str() == "POLYMARKET"
+                && self.lighter.configs.iter().any(|s| s.include_polymarket))
+        {
             return self.market_data_live.contains(&instrument_id) && configured();
         }
         (self.dynamic_hip4_universe.is_none() && self.hip4_rolling.config.is_none())
@@ -1630,6 +1633,7 @@ impl DataActor for CatalogCaptureActor {
         self.stop_predict_native();
         self.clock().cancel_timer(super::lighter::LIGHTER_TIMER);
         self.lighter.pending = None;
+        self.lighter.pm_pending = None;
         self.clock().cancel_timer(OPTION_UNIVERSE_REFRESH_TIMER);
         self.clock().cancel_timer(HIP4_UNIVERSE_REFRESH_TIMER);
         if let Some(manager) = &mut self.dynamic_hip4_universe {
@@ -1728,15 +1732,20 @@ impl DataActor for CatalogCaptureActor {
             }
             return;
         }
+        if self.lighter.pm_pending == Some(response.correlation_id) {
+            let result = self.apply_pm_updown_response(response);
+            if let Err(error) = self.record_capture_result(result) {
+                log::error!("Polymarket up/down discovery failed: {error:#}");
+            }
+            return;
+        }
         if self.lighter.pending == Some(response.correlation_id) {
             if let Err(error) = self.apply_lighter_response(response) {
                 log::error!("Lighter universe response failed: {error:#}");
             }
-        } else if response
-            .params
-            .as_ref()
-            .is_none_or(|params| !params.contains_key("updown_tags"))
-        {
+        } else if response.params.as_ref().is_none_or(|params| {
+            !params.contains_key("updown_tags") && !params.contains_key("pm_updown")
+        }) {
             for instrument in &response.data {
                 if let Err(error) = self.on_instrument(instrument) {
                     log::error!("Instrument response failed: {error:#}");

@@ -153,6 +153,25 @@ pub fn resolve_config(config: CliConfigFile) -> Result<EffectiveConfig> {
     for selector in &config.capture.lighter_updown {
         selector.validate()?;
     }
+    if config
+        .capture
+        .lighter_updown
+        .iter()
+        .any(|s| s.include_polymarket)
+    {
+        #[cfg(not(feature = "venue-polymarket"))]
+        bail!("include_polymarket requires venue-polymarket");
+        #[cfg(feature = "venue-polymarket")]
+        anyhow::ensure!(
+            config.capture.matched_sports.is_none()
+                && venues
+                    .iter()
+                    .filter(|v| matches!(v, VenueRuntimeConfig::Polymarket { .. }))
+                    .count()
+                    == 1,
+            "include_polymarket requires one dedicated polymarket venue"
+        );
+    }
     let tags = config
         .capture
         .lighter_updown
@@ -160,7 +179,8 @@ pub fn resolve_config(config: CliConfigFile) -> Result<EffectiveConfig> {
         .map(|s| &s.tag)
         .collect::<std::collections::BTreeSet<_>>();
     anyhow::ensure!(
-        tags.len() == config.capture.lighter_updown.len() && tags.len() <= 2,
+        tags.len() == config.capture.lighter_updown.len()
+            && tags.len() <= catalog_capture_runtime_adapter::lighter_updown::MAX_UPDOWN_SERIES,
         "duplicate or too many Lighter selectors"
     );
     if plan.is_empty()

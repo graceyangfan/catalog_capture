@@ -554,6 +554,11 @@ impl BinarySession {
                         "oracle provenance mismatch"
                     );
                     let price = oracle_price(point.close)?;
+                    // Capture before the monotonic delivery filter: a replayed snapshot
+                    // can supply a missing boundary without republishing stale prices.
+                    if point.timestamp == context.start_secs {
+                        let _ = context.opening.set(price);
+                    }
                     if let Some((timestamp, old)) = self.oracle_seen.get(market)
                         && (point.timestamp < *timestamp
                             || (point.timestamp == *timestamp && price == *old))
@@ -786,6 +791,7 @@ mod tests {
                 feed_id: "feed".into(),
             },
             start_secs: 1,
+            opening: Default::default(),
         }
     }
     #[tokio::test]

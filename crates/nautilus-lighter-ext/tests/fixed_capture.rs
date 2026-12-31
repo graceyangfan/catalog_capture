@@ -232,6 +232,10 @@ async fn fixed_market_records_and_reads_back_all_five_families() {
     assert_eq!(info["start_price"], "2392.6418531263384125");
     assert_eq!(info["start_price_timestamp"], 1792480500_u64);
     assert_eq!(info["oracle"]["precision"], 16);
+    assert_eq!(info["fees"]["taker_percent"], "1.0000");
+    assert_eq!(info["fees"]["maker_percent"], "0.0000");
+    assert_eq!(info["fees"]["is_taker_fee_enabled"], true);
+    assert_eq!(info["fees"]["is_maker_fee_enabled"], false);
     let trades = catalog.trades().execute().unwrap();
     assert_eq!(
         trades.len(),
