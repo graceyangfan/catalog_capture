@@ -168,7 +168,8 @@ class RecorderTests(unittest.TestCase):
             self.assertNotIn("secret-signature", output.read_text())
 
     def test_successful_removal_response_is_saved_and_forwarded_unchanged(self):
-        payload = {"success": True, "removed": ["5468024121"], "noop": []}
+        order_id = "123456"
+        payload = {"success": True, "removed": [order_id], "noop": []}
         upstream = json.dumps(payload).encode()
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "http.json"
@@ -189,7 +190,7 @@ class RecorderTests(unittest.TestCase):
                     connection.request(
                         "POST",
                         "/v1/orders/remove",
-                        body=json.dumps({"data": {"ids": ["5468024121"]}}),
+                        body=json.dumps({"data": {"ids": [order_id]}}),
                     )
                     response = connection.getresponse()
                     self.assertEqual(response.status, 200)
@@ -279,12 +280,12 @@ class RecorderTests(unittest.TestCase):
             "success": True,
             "data": {
                 "code": "opaque-code",
-                "orderId": "5468024121",
+                "orderId": "123456",
                 "orderHash": "0x" + "ab" * 32,
                 "removalLockedUntil": None,
             },
         }
-        removed = {"success": True, "removed": ["5468024121"], "noop": []}
+        removed = {"success": True, "removed": [created["data"]["orderId"]], "noop": []}
         for payload in [created, removed]:
             echoed = {**payload, "signature": "sig-sentinel", "token": "jwt-sentinel"}
             self.assertEqual(

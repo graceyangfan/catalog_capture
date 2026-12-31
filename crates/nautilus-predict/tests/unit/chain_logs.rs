@@ -37,6 +37,28 @@ async fn reply(ws: &mut Server, method: &str, result: Value) -> Value {
     request["params"].clone()
 }
 
+async fn confirm_subscriptions(ws: &mut Server) {
+    let legacy = reply(ws, "eth_subscribe", json!("subscription")).await;
+    let v2 = reply(ws, "eth_subscribe", json!("subscription-v2")).await;
+    let env = PredictEnvironment::BnbMainnet;
+    let topic =
+        keccak256("OrderFilled(bytes32,address,address,uint256,uint256,uint256,uint256,uint256)");
+    assert_eq!(
+        legacy,
+        json!(["logs", {
+            "address": PredictExchangeType::ALL.map(|kind| kind.contract(env)),
+            "topics": [topic]
+        }])
+    );
+    assert_eq!(
+        v2,
+        json!(["logs", {
+            "address": crate::signing::v2::exchange_contract(env),
+            "topics": [crate::blockchain::v2::MATCH_TOPIC]
+        }])
+    );
+}
+
 async fn connect_peer(listener: &TcpListener, finalized: u64, latest: u64) -> Server {
     let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
         .await
@@ -48,9 +70,135 @@ async fn connect_peer(listener: &TcpListener, finalized: u64, latest: u64) -> Se
         json!({"number":format!("0x{finalized:x}")}),
     )
     .await;
-    reply(&mut ws, "eth_subscribe", json!("subscription")).await;
+    confirm_subscriptions(&mut ws).await;
     reply(&mut ws, "eth_blockNumber", json!(format!("0x{latest:x}"))).await;
     ws
+}
+
+#[tokio::test]
+async fn http_finality_keeps_the_subscription_responsive_and_checks_both_chains() {
+    use crate::{PredictChainClientConfig, blockchain::PredictChainClient};
+    use axum::{Router, body::Bytes, routing::post};
+    use tokio::sync::Notify;
+
+    for (valid, fail_scan) in [(true, false), (true, true), (false, false)] {
+        let hash = B256::repeat_byte(18);
+        let requested = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let rpc = {
+            let requested = Arc::clone(&requested);
+            let release = Arc::clone(&release);
+            move |body: Bytes| {
+                let requested = Arc::clone(&requested);
+                let release = Arc::clone(&release);
+                async move {
+                    let req: Value = serde_json::from_slice(&body).unwrap();
+                    let result = match req["method"].as_str().unwrap() {
+                        "eth_chainId" => json!(if valid { "0x38" } else { "0x1" }),
+                        "eth_getBlockByNumber" => {
+                            assert_eq!(req["params"], json!(["finalized", false]));
+                            requested.notify_one();
+                            release.notified().await;
+                            json!({"number":"0x9","hash":B256::repeat_byte(4)})
+                        }
+                        "eth_call" => json!(format!("0x{:064x}", 18)),
+                        "eth_getLogs" => {
+                            let filter = &req["params"][0];
+                            assert_eq!(filter["topics"][1], json!([hash]));
+                            assert_eq!(filter["fromBlock"], "0x9");
+                            assert_eq!(filter["toBlock"], "0x9");
+                            requested.notify_one();
+                            release.notified().await;
+                            if fail_scan { Value::Null } else { json!([]) }
+                        }
+                        other => panic!("unexpected method {other}"),
+                    };
+                    json!({"jsonrpc":"2.0","id":req["id"],"result":result}).to_string()
+                }
+            }
+        };
+        let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = PredictChainClientConfig::new(
+            PredictEnvironment::BnbMainnet,
+            format!("http://{}", http.local_addr().unwrap()).into(),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(http, Router::new().route("/", post(rpc)))
+                .await
+                .unwrap();
+        });
+        let observer = Observer {
+            chain: Some(PredictChainClient::new(config).unwrap()),
+            publisher: None,
+            checkpoint: Default::default(),
+            orders: Default::default(),
+            instruments: Default::default(),
+            recovery: Default::default(),
+            evidence: Default::default(),
+            environment: PredictEnvironment::BnbMainnet,
+            wallet: Address::ZERO,
+        };
+        let order = OrderTestBuilder::new(OrderType::Limit)
+            .instrument_id("42-1.PREDICT".into())
+            .side(nautilus_model::enums::OrderSide::Buy)
+            .quantity(nautilus_model::types::Quantity::from(10))
+            .price(nautilus_model::types::Price::from("0.22"))
+            .build();
+        observer.orders.lock().unwrap().insert(
+            VenueOrderId::new(format!("{hash:#x}")),
+            Arc::new(WorkerOrder::capture(&order)),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let peer = async {
+            let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+                .await
+                .unwrap();
+            reply(&mut ws, "eth_chainId", json!("0x38")).await;
+            requested.notified().await;
+            ws.send(Message::Ping(vec![42].into())).await.unwrap();
+            assert_eq!(
+                ws.next().await.unwrap().unwrap(),
+                Message::Pong(vec![42].into())
+            );
+            release.notify_one();
+            if valid {
+                confirm_subscriptions(&mut ws).await;
+                reply(&mut ws, "eth_blockNumber", json!("0x9")).await;
+                requested.notified().await;
+                ws.send(Message::Ping(vec![43].into())).await.unwrap();
+                assert_eq!(
+                    ws.next().await.unwrap().unwrap(),
+                    Message::Pong(vec![43].into())
+                );
+                assert_eq!(observer.checkpoint.load(Ordering::Relaxed), 9);
+                release.notify_one();
+                if fail_scan {
+                    assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
+                } else {
+                    while observer.checkpoint.load(Ordering::Relaxed) == 9 {
+                        tokio::task::yield_now().await;
+                    }
+                    ws.close(None).await.unwrap();
+                }
+            } else {
+                assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
+            }
+        };
+        let mut cursor = None;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (result, ()) = tokio::join!(observer.session(&url, &mut cursor), peer);
+            assert!(result.is_err());
+        })
+        .await
+        .unwrap();
+        assert_eq!(cursor, valid.then_some(if fail_scan { 9 } else { 10 }));
+        assert_eq!(
+            observer.checkpoint.load(Ordering::Relaxed),
+            cursor.unwrap_or_default()
+        );
+        server.abort();
+    }
 }
 
 #[tokio::test]
@@ -96,6 +244,7 @@ async fn replay_owned_log(row: Value, hash: VenueOrderId, token: &str, shares: U
         .price(nautilus_model::types::Price::from("0.22"))
         .build();
     let observer = Observer {
+        chain: None,
         publisher: None,
         checkpoint: Default::default(),
         orders: Default::default(),
@@ -243,14 +392,15 @@ fn queued_rest_settlement_suppresses_late_wallet_replays_and_requires_exact_chai
     assert!(facts.commit(&[conflicting]).is_err());
 }
 
-// Drive the production subscription and receipt RPC over one socket. The peer
-// sends the response only after observing the request for this exact transaction.
+// Race the production HTTP receipt path against the wallet. Replay the same
+// observation via the WS-only transport to exercise cross-transport de-duplication.
 pub(in crate::execution) async fn deliver_receipt(
     ctx: &crate::execution::wallet::WalletReportContext,
     recording: &Value,
     index: u64,
 ) {
-    let observer = Observer {
+    let mut observer = Observer {
+        chain: None,
         publisher: Some(ctx.clone()),
         orders: ctx.orders.clone(),
         recovery: ctx.settlement_recovery.clone(),
@@ -260,19 +410,26 @@ pub(in crate::execution) async fn deliver_receipt(
         environment: PredictEnvironment::BnbMainnet,
         wallet: ctx.wallet,
     };
+    let row = recording["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| number(v["logIndex"].as_str().unwrap()).unwrap() == index)
+        .unwrap();
+    let notification = Message::Text(json!({"jsonrpc":"2.0","method":"eth_subscription","params":{"subscription":"subscription","result":row}}).to_string().into());
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        deliver_http_receipt(&mut observer, recording, notification.clone()),
+    )
+    .await
+    .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
     let h = number(recording["blockNumber"].as_str().unwrap()).unwrap();
     let mut cursor = Some(h);
     let peer = async {
         let mut ws = connect_peer(&listener, h - 1, h - 1).await;
-        let row = recording["logs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|v| number(v["logIndex"].as_str().unwrap()).unwrap() == index)
-            .unwrap();
-        ws.send(Message::Text(json!({"jsonrpc":"2.0","method":"eth_subscription","params":{"subscription":"subscription","result":row}}).to_string().into())).await.unwrap();
+        ws.send(notification).await.unwrap();
         let params = reply(&mut ws, "eth_getTransactionReceipt", recording.clone()).await;
         assert_eq!(params, json!([recording["transactionHash"]]));
         ws.close(None).await.unwrap();
@@ -283,6 +440,73 @@ pub(in crate::execution) async fn deliver_receipt(
     })
     .await
     .unwrap();
+}
+
+async fn deliver_http_receipt(observer: &mut Observer, recording: &Value, notification: Message) {
+    use crate::{PredictChainClientConfig, blockchain::PredictChainClient};
+    use axum::{Router, body::Bytes, routing::post};
+    use tokio::sync::Notify;
+
+    let requested = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let rpc = {
+        let requested = requested.clone();
+        let release = release.clone();
+        let recording = recording.clone();
+        move |body: Bytes| async move {
+            let req: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(req["method"], "eth_getTransactionReceipt");
+            assert_eq!(req["params"], json!([recording["transactionHash"]]));
+            requested.notify_one();
+            release.notified().await;
+            json!({"jsonrpc":"2.0","id":req["id"],"result":recording}).to_string()
+        }
+    };
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = PredictChainClientConfig::new(
+        observer.environment,
+        format!("http://{}", http.local_addr().unwrap()).into(),
+    );
+    observer.chain = Some(PredictChainClient::new(config).unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(http, Router::new().route("/", post(rpc)))
+            .await
+            .unwrap();
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let peer = async {
+        let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        reply(&mut ws, "eth_subscribe", json!("subscription")).await;
+        ws.send(notification.clone()).await.unwrap();
+        requested.notified().await;
+        ws.send(notification).await.unwrap();
+        ws.send(Message::Ping(vec![9].into())).await.unwrap();
+        assert_eq!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Pong(vec![9].into())
+        );
+        release.notify_one();
+        let _ = ws.next().await;
+    };
+    let client = async {
+        let mut feed = observer.feed(connect_async(url).await.unwrap().0);
+        feed.subscribe(json!(feed.addresses), feed.topic)
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            assert!(feed.next().await.unwrap().is_none());
+            assert_eq!(feed.receipts.len(), 1);
+            assert_eq!(feed.http_receipts.len(), 1);
+        }
+        assert!(feed.next().await.unwrap().is_none());
+        assert!(feed.receipts.is_empty() && feed.http_receipts.is_empty());
+    };
+    tokio::join!(client, peer);
+    observer.chain = None;
+    server.abort();
 }
 
 #[tokio::test]
@@ -301,6 +525,7 @@ async fn v2_owned_maker_is_recovered_before_first_push_and_reorg_releases_chain_
         .price(nautilus_model::types::Price::from("0.40"))
         .build();
     let observer = Observer {
+        chain: None,
         publisher: None,
         checkpoint: Default::default(),
         orders: Default::default(),
@@ -347,7 +572,7 @@ async fn v2_owned_maker_is_recovered_before_first_push_and_reorg_releases_chain_
     for removed in [false, true] {
         let mut log = row.clone();
         log["removed"] = json!(removed);
-        ws.send(Message::Text(json!({"method":"eth_subscription","params":{"subscription":"subscription","result":log}}).to_string().into())).await.unwrap();
+        ws.send(Message::Text(json!({"method":"eth_subscription","params":{"subscription":"subscription-v2","result":log}}).to_string().into())).await.unwrap();
     }
     ws.close(None).await.unwrap();
     drop(ws);

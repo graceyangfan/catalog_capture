@@ -423,8 +423,25 @@ impl PredictChainClient {
     }
 
     async fn read_block(&self) -> anyhow::Result<Block> {
+        self.read_block_at("latest").await
+    }
+
+    pub(crate) async fn finalized_height(&self) -> anyhow::Result<u64> {
+        let block = self.read_block_at("finalized").await?;
+        quantity(&block.number)
+    }
+
+    pub(crate) async fn exchange_logs(&self, filter: Value) -> anyhow::Result<Vec<Value>> {
+        self.request("eth_getLogs", json!([filter])).await
+    }
+
+    pub(crate) async fn transaction_receipt(&self, tx: B256) -> anyhow::Result<Value> {
+        self.request("eth_getTransactionReceipt", json!([tx])).await
+    }
+
+    async fn read_block_at(&self, tag: &str) -> anyhow::Result<Block> {
         let block: Block = self
-            .request("eth_getBlockByNumber", json!(["latest", false]))
+            .request("eth_getBlockByNumber", json!([tag, false]))
             .await?;
         anyhow::ensure!(
             !block.hash.is_zero(),

@@ -67,6 +67,8 @@ pub struct PredictMarket {
     pub protocol: Option<PredictMarketProtocol>,
     pub title: String,
     pub decimal_precision: u8,
+    /// The venue's quoted rate in basis points. Missing is distinct from zero.
+    pub fee_rate_bps: Option<u32>,
     pub outcomes: Vec<PredictOutcome>,
     pub created_at: Option<String>,
     pub variant_data: Option<PredictVariantData>,

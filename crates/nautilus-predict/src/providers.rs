@@ -266,7 +266,10 @@ pub(crate) fn instruments_from_market_with_window(
         };
         ("predict_protocol".to_owned(), name.into())
     });
-    let metadata = Params::new(start_price.into_iter().chain(protocol).collect());
+    let fee = market
+        .fee_rate_bps
+        .map(|bps| ("fee_rate_bps".to_owned(), bps.into()));
+    let metadata = Params::new(start_price.into_iter().chain(protocol).chain(fee).collect());
     let info = (!metadata.is_empty()).then_some(metadata);
     let instruments = [yes, no]
         .into_iter()
@@ -345,6 +348,32 @@ mod tests {
         http::models::{PredictMarket, PredictResponse},
         predict_crypto_up_down_orderbook_data_type, register_predict_custom_data,
     };
+
+    #[test]
+    fn market_fee_preserves_absent_zero_and_nonzero_on_both_outcomes() {
+        let mut source = serde_json::json!({
+            "id": 42, "title": "Synthetic market", "decimalPrecision": 2,
+            "outcomes": [
+                {"name":"YES", "indexSet":1, "onChainId":"11"},
+                {"name":"NO", "indexSet":2, "onChainId":"22"}
+            ]
+        });
+        for bps in [None, Some(0_u32), Some(135)] {
+            if let Some(rate) = bps {
+                source["feeRateBps"] = rate.into();
+            }
+            let market: PredictMarket = serde_json::from_value(source.clone()).unwrap();
+            let (_, instruments) = instruments_from_market(&market, 1.into()).unwrap();
+            assert_eq!(instruments.len(), 2);
+            for instrument in instruments {
+                let observed = instrument
+                    .info()
+                    .and_then(|info| info.get("fee_rate_bps"))
+                    .and_then(serde_json::Value::as_u64);
+                assert_eq!(observed, bps.map(u64::from));
+            }
+        }
+    }
 
     #[test]
     fn predict_protocol_instruments_use_position_ids() {

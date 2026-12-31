@@ -641,6 +641,7 @@ impl PredictExecutionClient {
                 "BSC fill recovery requires the Native clock"
             );
             let observer = super::chain_logs::Observer {
+                chain: self.chain.clone(),
                 publisher: Some(wallet_context.clone()),
                 checkpoint: self.bsc_checkpoint.clone(),
                 orders: self.orders.clone(),

@@ -15,7 +15,7 @@
 //! BSC log observations, receipt requests and canonical-chain recovery.
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use anyhow::{Context, ensure};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use nautilus_core::{AtomicMap, string::secret::SecretString};
 use nautilus_model::{
     identifiers::{InstrumentId, VenueOrderId},
@@ -128,6 +128,7 @@ fn number(v: &str) -> anyhow::Result<u64> {
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 pub(super) struct Observer {
+    pub chain: Option<crate::blockchain::PredictChainClient>,
     pub publisher: Option<super::wallet::WalletReportContext>,
     pub orders: OrderSnapshots<VenueOrderId>,
     pub recovery: SharedRecovery,
@@ -137,18 +138,44 @@ pub(super) struct Observer {
     pub environment: PredictEnvironment,
     pub wallet: Address,
 }
+struct Subscription {
+    topic: B256,
+    seen: bool,
+}
+
+type ReceiptRequest<'a> = BoxFuture<'a, (u64, anyhow::Result<Value>)>;
+
 struct Feed<'a> {
+    http_receipts: FuturesUnordered<ReceiptRequest<'a>>,
     owner: &'a Observer,
     receipts: HashMap<u64, (VenueOrderId, Key, tokio::time::Instant)>,
     request_id: u64,
     ws: Socket,
-    subscription: Option<String>,
+    subscriptions: HashMap<String, Subscription>,
     topic: B256,
     addresses: [Address; 4],
     v2_address: Address,
 }
 
 impl Feed<'_> {
+    async fn subscribe(&mut self, address: Value, topic: B256) -> anyhow::Result<()> {
+        let ack = self
+            .rpc(
+                "eth_subscribe",
+                json!(["logs", {"address": address, "topics": [topic]}]),
+            )
+            .await?;
+        let id = ack
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .context("invalid subscription")?;
+        let previous = self
+            .subscriptions
+            .insert(id.to_owned(), Subscription { topic, seen: false });
+        ensure!(previous.is_none(), "duplicate BSC subscription");
+        Ok(())
+    }
+
     fn ingest(&self, value: Value, finalized: bool) -> anyhow::Result<Vec<(VenueOrderId, Key)>> {
         if value
             .pointer("/topics/0")
@@ -365,22 +392,78 @@ impl Feed<'_> {
         Ok((!fill.removed).then_some((id, key)))
     }
 
+    async fn request_receipt(&mut self, id: VenueOrderId, key: Key) -> anyhow::Result<()> {
+        self.request_id += 1;
+        let request = self.request_id;
+        self.receipts
+            .insert(request, (id, key, tokio::time::Instant::now()));
+        if let Some(chain) = &self.owner.chain {
+            // Bound by the same pending set as WS. Dropping the session cancels these reads.
+            self.http_receipts.push(Box::pin(async move {
+                (request, chain.transaction_receipt(key.tx).await)
+            }));
+        } else {
+            self.ws.send(Message::Text(json!({
+                "jsonrpc":"2.0","id":request,"method":"eth_getTransactionReceipt","params":[key.tx]
+            }).to_string().into())).await?;
+        }
+        Ok(())
+    }
+
+    fn finish_receipt(&mut self, request: u64, result: anyhow::Result<Value>) {
+        let Some((id, key, _)) = self.receipts.remove(&request) else {
+            return;
+        };
+        let outcome = result
+            .and_then(|value| {
+                serde_json::from_value::<super::receipt::Receipt>(value).map_err(Into::into)
+            })
+            .and_then(|receipt| {
+                receipt.publish(
+                    self.owner.publisher.as_ref().expect("receipt requester"),
+                    id,
+                    key,
+                    self.owner.environment,
+                )
+            });
+        if outcome.is_err() {
+            log::debug!("BSC receipt deferred to venue reconciliation");
+        }
+    }
+
     async fn next(&mut self) -> anyhow::Result<Option<Value>> {
-        match self.ws.next().await.context("BSC socket closed")?? {
+        tokio::select! {
+            Some((request, result)) = self.http_receipts.next(), if !self.http_receipts.is_empty() => {
+                self.finish_receipt(request, result);
+                Ok(None)
+            }
+            message = self.ws.next() => self.handle(message.context("BSC socket closed")??).await,
+        }
+    }
+
+    async fn handle(&mut self, message: Message) -> anyhow::Result<Option<Value>> {
+        match message {
             Message::Text(s) => {
                 let mut v: Value = serde_json::from_str(&s)?;
                 if v["method"] == "eth_subscription" {
-                    ensure!(
-                        self.subscription.is_some()
-                            && v["params"]["subscription"].as_str() == self.subscription.as_deref(),
-                        "unexpected BSC subscription"
-                    );
+                    let stream = v["params"]["subscription"]
+                        .as_str()
+                        .and_then(|id| self.subscriptions.get_mut(id))
+                        .context("unexpected BSC subscription")?;
                     let row = v["params"]["result"].take();
-                    let legacy = row
+                    let topic = row
                         .pointer("/topics/0")
                         .and_then(Value::as_str)
-                        .is_some_and(|topic| topic.parse::<B256>().ok() == Some(self.topic));
-                    for (id, key) in self.ingest(row, false)? {
+                        .and_then(|topic| topic.parse::<B256>().ok());
+                    ensure!(topic == Some(stream.topic), "unexpected BSC event topic");
+                    let legacy = stream.topic == self.topic;
+                    let first = !std::mem::replace(&mut stream.seen, true);
+                    let owned = self.ingest(row, false)?;
+                    if first {
+                        let protocol = if legacy { "legacy" } else { "v2" };
+                        log::info!("Predict BSC WSS first exchange event protocol={protocol}");
+                    }
+                    for (id, key) in owned {
                         if legacy
                             && self.owner.publisher.is_some()
                             && self.receipts.len() < 128
@@ -389,34 +472,20 @@ impl Feed<'_> {
                                 .values()
                                 .any(|(owner, pending, _)| *owner == id && *pending == key)
                         {
-                            self.request_id += 1;
-                            self.receipts
-                                .insert(self.request_id, (id, key, tokio::time::Instant::now()));
-                            self.ws.send(Message::Text(json!({"jsonrpc":"2.0","id":self.request_id,"method":"eth_getTransactionReceipt","params":[key.tx]}).to_string().into())).await?;
+                            self.request_receipt(id, key).await?;
                         }
                     }
                     Ok(None)
-                } else if let Some((id, key, _)) =
-                    v["id"].as_u64().and_then(|i| self.receipts.remove(&i))
+                } else if self.owner.chain.is_none()
+                    && let Some(request) = v["id"].as_u64()
+                    && self.receipts.contains_key(&request)
                 {
-                    if v.get("error").is_some() {
-                        log::debug!("BSC receipt request failed; retaining venue recovery");
-                        return Ok(None);
-                    }
-                    let result =
-                        serde_json::from_value::<super::receipt::Receipt>(v["result"].take())
-                            .map_err(anyhow::Error::from)
-                            .and_then(|receipt| {
-                                receipt.publish(
-                                    self.owner.publisher.as_ref().expect("receipt requester"),
-                                    id,
-                                    key,
-                                    self.owner.environment,
-                                )
-                            });
-                    if let Err(error) = result {
-                        log::debug!("BSC receipt deferred to venue reconciliation: {error}");
-                    }
+                    let result = if v.get("error").is_some() {
+                        Err(anyhow::anyhow!("BSC receipt request failed"))
+                    } else {
+                        Ok(v["result"].take())
+                    };
+                    self.finish_receipt(request, result);
                     Ok(None)
                 } else {
                     Ok(Some(v))
@@ -431,11 +500,14 @@ impl Feed<'_> {
         }
     }
 
-    async fn rpc(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
+    async fn rpc(&mut self, method: &'static str, params: Value) -> anyhow::Result<Value> {
+        // Control requests and asynchronous receipts share one connection.
+        self.request_id += 1;
+        let id = self.request_id;
         tokio::time::timeout(Duration::from_secs(20), async {
             self.ws
                 .send(Message::Text(
-                    json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})
+                    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
                         .to_string()
                         .into(),
                 ))
@@ -443,16 +515,46 @@ impl Feed<'_> {
             loop {
                 if let Some(mut v) = self.next().await? {
                     ensure!(
-                        v["id"] == 1 && v.get("error").is_none() && !v["result"].is_null(),
+                        v["id"] == id && v.get("error").is_none() && !v["result"].is_null(),
                         "BSC RPC failed"
                     );
                     return Ok(v["result"].take());
                 }
             }
         })
-        .await?
+        .await
+        .inspect_err(|_| log::warn!("Predict BSC RPC timeout method={method}"))?
     }
+
+    async fn head(&mut self) -> anyhow::Result<u64> {
+        number(
+            self.rpc("eth_blockNumber", json!([]))
+                .await?
+                .as_str()
+                .context("missing head")?,
+        )
+    }
+
+    // Never queue notifications or receipt replies behind an HTTP history scan.
+    async fn while_streaming<T>(
+        &mut self,
+        request: impl Future<Output = anyhow::Result<T>>,
+    ) -> anyhow::Result<T> {
+        tokio::pin!(request);
+        loop {
+            tokio::select! {
+                result = &mut request => return result,
+                message = self.next() => {
+                    ensure!(message?.is_none(), "unexpected BSC response");
+                }
+            }
+        }
+    }
+
     async fn finalized(&mut self) -> anyhow::Result<u64> {
+        if let Some(chain) = &self.owner.chain {
+            return self.while_streaming(chain.finalized_height()).await;
+        }
         number(
             self.rpc("eth_getBlockByNumber", json!(["finalized", false]))
                 .await?["number"]
@@ -460,6 +562,15 @@ impl Feed<'_> {
                 .context("missing finalized block")?,
         )
     }
+
+    async fn logs(&mut self, filter: Value) -> anyhow::Result<Vec<Value>> {
+        if let Some(chain) = &self.owner.chain {
+            return self.while_streaming(chain.exchange_logs(filter)).await;
+        }
+        let rows = self.rpc("eth_getLogs", json!([filter])).await?;
+        serde_json::from_value(rows).context("invalid BSC log history")
+    }
+
     async fn repair(&mut self, cursor: &mut u64, end: u64, finalized: bool) -> anyhow::Result<()> {
         if finalized {
             // Providers may deliver a removal after this height was last scanned.
@@ -504,19 +615,14 @@ impl Feed<'_> {
             let mut canonical = HashSet::new();
             for owners in legacy_owners.chunks(64) {
                 let filter = json!({"address":self.addresses,"topics":[self.topic,owners],"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{to:x}")});
-                let rows = self.rpc("eth_getLogs", json!([filter])).await?;
-                for row in rows.as_array().context("invalid BSC log history")? {
-                    canonical.extend(self.ingest(row.clone(), finalized)?);
+                for row in self.logs(filter).await? {
+                    canonical.extend(self.ingest(row, finalized)?);
                 }
             }
             if !v2_owners.is_empty() {
                 let filter = json!({"address":self.v2_address,"topics":[crate::blockchain::v2::MATCH_TOPIC],"fromBlock":format!("0x{from:x}"),"toBlock":format!("0x{to:x}")});
-                let rows = self.rpc("eth_getLogs", json!([filter])).await?;
-                for row in rows
-                    .as_array()
-                    .context("invalid Predict V2 BSC log history")?
-                {
-                    canonical.extend(self.ingest(row.clone(), finalized)?);
+                for row in self.logs(filter).await? {
+                    canonical.extend(self.ingest(row, finalized)?);
                 }
             }
             *cursor = to.checked_add(1).context("invalid block height")?;
@@ -567,20 +673,25 @@ impl Feed<'_> {
 }
 
 impl Observer {
-    async fn session(&self, url: &str, cursor: &mut Option<u64>) -> anyhow::Result<()> {
-        let (ws, _) = tokio::time::timeout(Duration::from_secs(10), connect_async(url)).await??;
-        let mut feed = Feed {
+    fn feed(&self, ws: Socket) -> Feed<'_> {
+        Feed {
             owner: self,
+            http_receipts: FuturesUnordered::new(),
             receipts: HashMap::new(),
-            request_id: 1,
+            request_id: 0,
             ws,
-            subscription: None,
+            subscriptions: HashMap::new(),
             topic: keccak256(
                 "OrderFilled(bytes32,address,address,uint256,uint256,uint256,uint256,uint256)",
             ),
             addresses: PredictExchangeType::ALL.map(|e| e.contract(self.environment)),
             v2_address: crate::signing::v2::exchange_contract(self.environment),
-        };
+        }
+    }
+
+    async fn session(&self, url: &str, cursor: &mut Option<u64>) -> anyhow::Result<()> {
+        let (ws, _) = tokio::time::timeout(Duration::from_secs(10), connect_async(url)).await??;
+        let mut feed = self.feed(ws);
         ensure!(
             number(
                 feed.rpc("eth_chainId", json!([]))
@@ -608,33 +719,33 @@ impl Observer {
         }
         let cursor = cursor.get_or_insert(start);
         self.checkpoint.store(*cursor, Ordering::Relaxed);
-        let ack = feed
-            .rpc(
-                "eth_subscribe",
-                json!(["logs",{"address":feed.addresses.into_iter().chain([feed.v2_address]).collect::<Vec<_>>(),"topics":[[feed.topic,crate::blockchain::v2::MATCH_TOPIC]]}]),
-            )
+        // Some gateways acknowledge an OR of event signatures without forwarding logs.
+        // Keep two exact filters on one socket and one recovery cursor.
+        feed.subscribe(json!(feed.addresses), feed.topic).await?;
+        feed.subscribe(json!(feed.v2_address), crate::blockchain::v2::MATCH_TOPIC)
             .await?;
-        feed.subscription = Some(ack.as_str().context("invalid subscription")?.to_owned());
-        log::info!("Predict BSC WSS subscribed to exchange fills");
         // Catch up to latest immediately. Only finalized ranges advance the saved checkpoint.
-        let latest = number(
-            feed.rpc("eth_blockNumber", json!([]))
-                .await?
-                .as_str()
-                .context("missing head")?,
-        )?;
+        let latest = feed.head().await?;
+        ensure!(latest >= start, "BSC head behind finalized block");
         feed.repair(cursor, start, true).await?;
         self.checkpoint.store(*cursor, Ordering::Relaxed);
         let mut provisional = *cursor;
         feed.repair(&mut provisional, latest, false).await?;
+        log::info!("Predict BSC WSS subscribed to exchange fills");
         let mut checkpoint = tokio::time::interval(Duration::from_secs(30));
         checkpoint.tick().await;
         loop {
             tokio::select! {
-                response = feed.next() => ensure!(response?.is_none(), "unexpected BSC response"),
+                message = feed.next() => {
+                    ensure!(message?.is_none(), "unexpected BSC response");
+                }
                 _ = checkpoint.tick() => {
-                    ensure!(!feed.receipts.values().any(|(_,_,at)|at.elapsed()>Duration::from_secs(30)),"BSC receipt timeout");
+                    ensure!(self.chain.is_some() || !feed.receipts.values().any(|(_,_,at)|at.elapsed()>Duration::from_secs(30)),"BSC receipt timeout");
                     let height = feed.finalized().await?;
+                    // Retain a round trip on the subscription socket even on idle markets.
+                    if self.chain.is_some() {
+                        ensure!(feed.head().await? >= height, "BSC head behind finalized block");
+                    }
                     feed.repair(cursor, height, true).await?;
                     self.checkpoint.store(*cursor, Ordering::Relaxed);
                 }
